@@ -98,28 +98,37 @@ jobs:
           done
           ls -l "$IDROID_LOCAL_DIR/firmware"
           # The 16 images are UDIF .dmg; fwprep decodes UDIF itself (tools/fwprep/udif.go).
-          ls -l "$IDROID_LOCAL_DIR/firmware"
-          if ! time build/host/fwprep install -device iPhone10,3 \
+          set +e
+          build/host/fwprep install -device iPhone10,3 \
             -firmware "$IDROID_LOCAL_DIR/firmware" \
-            -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1; then
-            echo "=== install failed; head ==="; grep -v '^progress ' install.log | head -40
-            echo "=== tail ==="; grep -v '^progress ' install.log | tail -40
-            exit 1
-          fi
-          grep -v '^progress ' install.log | tail -40
+            -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1
+          echo "install exit $?"
+          grep -v '^progress ' install.log | head -30
+          grep -v '^progress ' install.log | tail -20
           du -sh "$IDROID_LOCAL_DIR/root" || true
           df -h "$IDROID_LOCAL_DIR"
+          exit 0
+      - name: What the root holds
+        run: |
+          set +e
+          ls -l "$IDROID_LOCAL_DIR/root/sbin/launchd" "$IDROID_LOCAL_DIR/root/bin" 2>&1 | head -20
+          ls "$IDROID_LOCAL_DIR/root/usr/bin" 2>/dev/null | head -20
       - name: Boot
         run: |
           set +e
-          ls -l "$IDROID_LOCAL_DIR/root/sbin/launchd" || { echo "no launchd in the root"; exit 1; }
-          timeout 180 build/android/ikernel --root "$IDROID_LOCAL_DIR/root" --panel-port 0 \
-            --log trap,missing /sbin/launchd > boot.log 2>&1
-          echo "ikernel exit $?"
-          tail -100 boot.log
+          R="$IDROID_LOCAL_DIR/root"
+          for prog in /usr/bin/true /bin/ls /sbin/launchd; do
+            echo "=== $prog ==="
+            timeout 90 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing "$prog" > "boot$(echo "$prog" | tr / _).log" 2>&1
+            echo "exit $?"
+            tail -25 "boot$(echo "$prog" | tr / _).log"
+          done
+          exit 0
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios16-boot-log
-          path: boot.log
+          name: ios16-logs
+          path: |
+            boot*.log
+            install.log
           if-no-files-found: warn
