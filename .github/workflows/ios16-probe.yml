@@ -71,7 +71,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: $IDROID_LOCAL_DIR/fw.ipsw
-          key: ipsw-iPhone10,3-16.7.16-20H392
+          key: ipsw-iphone10_3-16.7.16-20H392
       - name: IPSW (download on a miss)
         if: steps.ipsw.outputs.cache-hit != 'true'
         run: |
