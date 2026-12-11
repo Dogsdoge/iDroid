@@ -1,6 +1,6 @@
 # RMX3562 fork: build the APK on a GitHub-hosted Ubuntu runner.
-# The iOS-side guest components (audio, camera, installer, DNS, Metal bundle)
-# are taken from the official v0.4 APK; the rest is built from this tree.
+# The iOS-side prebuilt parts (guest components, GPU host and bundle) come from the
+# official v0.4 APK; the app, ikernel and fwprep are built from this tree.
 name: APK (Ubuntu)
 
 on:
@@ -26,11 +26,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # tags give the app version
-
-      # The prebuilt iOS guest components, GPU host and driver below are v0.4's;
-      # build the app and ikernel from the same tag so the wire formats match.
-      - name: Source at v0.4
-        run: git checkout -q v0.4
 
       - uses: actions/setup-java@v4
         with:

@@ -44,6 +44,7 @@ final class GuestFiles {
         timeZone(root);
         registry(c, root);
         camera(c, root);
+        disableWidgets(root);
     }
 
     private static void camera(Context c, File root) {
@@ -75,6 +76,35 @@ final class GuestFiles {
             Log.w(TAG, "Cannot prepare camera", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * The widget and Control Center extensions iOS 27 launches on this firmware crash in
+     * WidgetKit (CHSIntentReference) and the host kills them; SpringBoard starts them again,
+     * a loop that keeps the CPU at 100%. Renamed, they are not launched; the apps stay.
+     */
+    private static void disableWidgets(File root) {
+        String[] names = {
+                "Applications/Stocks.app/PlugIns/StocksWidget.appex",
+                "Applications/Passbook.app/PlugIns/PassbookWidgetsExtension-iPhone.appex",
+                "Applications/Screen Time.app/PlugIns/ScreenTimeWidgetExtension.appex",
+                "Applications/Home.app/PlugIns/HomeWidget.appex",
+                "Applications/Home.app/PlugIns/HomeWidgetLockScreen.appex",
+                "Applications/MobileMail.app/PlugIns/MailWidgetExtension.appex",
+                "Applications/Journal.app/PlugIns/JournalWidgetsSecure.appex",
+                "Applications/Shortcuts.app/PlugIns/ShortcutsWidgetExtension.appex",
+                "Applications/SequoiaTranslator.app/PlugIns/TranslationWidgetsExtension.appex",
+                "System/Library/ExtensionKit/Extensions/MercuryPosterExtension.appex",
+                "System/Library/ExtensionKit/Extensions/PersonalHotspotControlExtension.appex",
+                "System/Library/PrivateFrameworks/AmbientUI.framework/PlugIns/InfographPoster.appex",
+        };
+        for (String name : names) {
+            File from = new File(root, name);
+            File to = new File(from.getPath() + ".disabled");
+            if (!from.exists() || to.exists()) continue;
+            if (from.renameTo(to)) Log.i(TAG, "disabled " + name);
+            else Log.w(TAG, "cannot disable " + name);
         }
     }
 
