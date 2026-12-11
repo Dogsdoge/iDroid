@@ -78,6 +78,14 @@ jobs:
           time curl -fsSL --retry 5 --retry-all-errors -C - -o "$IDROID_LOCAL_DIR/fw.ipsw" "$IPSW_URL"
           ls -l "$IDROID_LOCAL_DIR/fw.ipsw"
           sha256sum "$IDROID_LOCAL_DIR/fw.ipsw"
+      # A job that fails at install never saves the cache in its post step: save it here,
+      # where the download is, so the next run restores instead of downloading again.
+      - name: IPSW (save)
+        if: steps.ipsw.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: $IDROID_LOCAL_DIR/fw.ipsw
+          key: ipsw-iphone10_3-16.7.16-20H392
       - name: Install the firmware
         run: |
           set -o pipefail
