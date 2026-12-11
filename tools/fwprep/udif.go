@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"compress/bzip2"
+	"compress/zlib"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"sort"
+	"sync"
+
+	"github.com/blacktop/go-plist"
+	"github.com/blacktop/lzfse-cgo"
+)
+
+// A UDIF disk image (.dmg): iOS 16's System and cryptex members are these, where iOS 27's
+// AEA archives hold a raw APFS container. The image is a data fork cut into blocks by an
+// XML plist in the resource fork; each BLKX table says, per block, what it is (zero fill,
+// raw, zlib, bzip2 or LZFSE) and where it sits. udifReader decodes a block at a time, so a
+// 4.7 GB member is never held whole, and fwprep's APFS reader sees a flat image.
+
+const (
+	udifZero  = 0x00000000
+	udifRaw   = 0x00000001
+	udifZlib  = 0x80000005
+	udifBzip2 = 0x80000006
+	udifLZFSE = 0x80000007
+	udifSkip  = 0x7ffffffe // a comment, no blocks
+	udifLast  = 0xffffffff
+)
+
+type udifChunk struct {
+	typ               uint32
+	out, outLen       int64 // where the decoded bytes go
+	in, inLen         int64 // where the encoded bytes are
+}
+
+type udifReader struct {
+	src    io.ReaderAt
+	size   int64
+	chunks []udifChunk
+
+	mu    sync.Mutex
+	cache map[int][]byte
+}
+
+func isUDIF(src io.ReaderAt, size int64) bool {
+	if size < 512 {
+		return false
+	}
+	var tail [4]byte
+	if _, err := src.ReadAt(tail[:], size-512); err != nil {
+		return false
+	}
+	return string(tail[:]) == "koly"
+}
+
+func openUDIF(src io.ReaderAt, size int64) (*udifReader, error) {
+	trailer := make([]byte, 512)
+	if _, err := src.ReadAt(trailer, size-512); err != nil {
+		return nil, err
+	}
+	if string(trailer[:4]) != "koly" {
+		return nil, fmt.Errorf("not a UDIF image")
+	}
+	dataOff := int64(binary.BigEndian.Uint64(trailer[24:]))
+	xmlOff := int64(binary.BigEndian.Uint64(trailer[216:]))
+	xmlLen := int64(binary.BigEndian.Uint64(trailer[224:]))
+	sectors := int64(binary.BigEndian.Uint64(trailer[492:]))
+	if xmlLen <= 0 || xmlLen > 64<<20 {
+		return nil, fmt.Errorf("UDIF without a usable plist (%d bytes)", xmlLen)
+	}
+	xml := make([]byte, xmlLen)
+	if _, err := src.ReadAt(xml, xmlOff); err != nil {
+		return nil, err
+	}
+	var pl struct {
+		ResourceFork struct {
+			Blkx []struct {
+				Data []byte
+			} `plist:"blkx"`
+		} `plist:"resource-fork"`
+	}
+	if _, err := plist.Unmarshal(xml, &pl); err != nil {
+		return nil, fmt.Errorf("UDIF plist: %w", err)
+	}
+	r := &udifReader{src: src, size: sectors * 512, cache: map[int][]byte{}}
+	for _, b := range pl.ResourceFork.Blkx {
+		if err := r.addBlkx(b.Data, dataOff); err != nil {
+			return nil, err
+		}
+	}
+	if len(r.chunks) == 0 {
+		return nil, fmt.Errorf("UDIF with no blocks")
+	}
+	sort.Slice(r.chunks, func(i, j int) bool { return r.chunks[i].out < r.chunks[j].out })
+	if r.size == 0 {
+		last := r.chunks[len(r.chunks)-1]
+		r.size = last.out + last.outLen
+	}
+	return r, nil
+}
+
+// addBlkx reads one BLKX table: 'mish', the first sector, the block count, then 40-byte
+// descriptors from 200 on.
+func (r *udifReader) addBlkx(b []byte, dataOff int64) error {
+	if len(b) < 200 || string(b[:4]) != "mish" {
+		return fmt.Errorf("BLKX: bad header")
+	}
+	n := int(binary.BigEndian.Uint32(b[36:]))
+	for i := 0; i < n; i++ {
+		off := 200 + i*40
+		if off+40 > len(b) {
+			break
+		}
+		typ := binary.BigEndian.Uint32(b[off:])
+		if typ == udifLast {
+			break
+		}
+		sector := int64(binary.BigEndian.Uint64(b[off+8:]))
+		count := int64(binary.BigEndian.Uint64(b[off+16:]))
+		coff := int64(binary.BigEndian.Uint64(b[off+24:]))
+		clen := int64(binary.BigEndian.Uint64(b[off+32:]))
+		if typ == udifSkip {
+			continue
+		}
+		r.chunks = append(r.chunks, udifChunk{typ: typ, out: sector * 512, outLen: count * 512,
+			in: dataOff + coff, inLen: clen})
+	}
+	return nil
+}
+
+func (r *udifReader) Size() int64 { return r.size }
+
+func (r *udifReader) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, fmt.Errorf("read at %d", off)
+	}
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	want := int64(len(p))
+	if off+want > r.size {
+		want = r.size - off
+	}
+	done := 0
+	for int64(done) < want {
+		cur := off + int64(done)
+		i := sort.Search(len(r.chunks), func(i int) bool { return r.chunks[i].out+r.chunks[i].outLen > cur })
+		if i == len(r.chunks) {
+			break
+		}
+		c := r.chunks[i]
+		if c.out > cur { // a hole reads as zeros
+			n := int(c.out - cur)
+			if n > int(want)-done {
+				n = int(want) - done
+			}
+			for j := 0; j < n; j++ {
+				p[done+j] = 0
+			}
+			done += n
+			continue
+		}
+		data, err := r.chunk(i)
+		if err != nil {
+			return done, err
+		}
+		from := cur - c.out
+		n := len(data) - int(from)
+		if n > int(want)-done {
+			n = int(want) - done
+		}
+		copy(p[done:done+n], data[from:from+int64(n)])
+		done += n
+	}
+	if done == 0 {
+		return 0, io.EOF
+	}
+	return done, nil
+}
+
+// chunk decodes one block, keeping the last few (the extract reads a file at a time, so a
+// block is often asked for more than once in a row).
+func (r *udifReader) chunk(i int) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b, ok := r.cache[i]; ok {
+		return b, nil
+	}
+	c := r.chunks[i]
+	out := make([]byte, c.outLen)
+	switch c.typ {
+	case udifZero:
+	case udifRaw:
+		if _, err := r.src.ReadAt(out, c.in); err != nil {
+			return nil, err
+		}
+	case udifZlib:
+		zr, err := zlib.NewReader(io.NewSectionReader(r.src, c.in, c.inLen))
+		if err != nil {
+			return nil, err
+		}
+		_, err = io.ReadFull(zr, out)
+		zr.Close()
+		if err != nil {
+			return nil, err
+		}
+	case udifBzip2:
+		if _, err := io.ReadFull(bzip2.NewReader(io.NewSectionReader(r.src, c.in, c.inLen)), out); err != nil {
+			return nil, err
+		}
+	case udifLZFSE:
+		buf := make([]byte, c.inLen)
+		if _, err := r.src.ReadAt(buf, c.in); err != nil {
+			return nil, err
+		}
+		dec := lzfse.DecodeBuffer(buf)
+		if int64(len(dec)) < c.outLen {
+			return nil, fmt.Errorf("UDIF LZFSE block %d: %d bytes for %d", i, len(dec), c.outLen)
+		}
+		copy(out, dec)
+	default:
+		return nil, fmt.Errorf("UDIF block %d: type %#x is not supported", i, c.typ)
+	}
+	if len(r.cache) >= 4 {
+		r.cache = map[int][]byte{}
+	}
+	r.cache[i] = out
+	return out, nil
+}
