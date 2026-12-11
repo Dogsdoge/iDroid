@@ -1,0 +1,133 @@
+# RMX3562 fork: build the APK on a GitHub-hosted Ubuntu runner.
+# The iOS-side guest components (audio, camera, installer, DNS, Metal bundle)
+# are taken from the official v0.4 APK; the rest is built from this tree.
+name: APK (Ubuntu)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/android-sdk
+      ANDROID_NDK: ${{ github.workspace }}/android-sdk/ndk/29.0.14206865
+      OFFICIAL_APK_URL: https://github.com/tiann/iDroid/releases/download/v0.4/iDroid-v0.4.apk
+      OFFICIAL_APK_SHA256: 97b92b83d5e005abaaf82fc82d21cccb77fa3340f2cdf9d8c10118683c21f679
+      PANVK_URL: https://github.com/faux123/panvk-faux123-driver-ace/releases/download/v1.1.9/panvk_faux123_v1.1.9.adpkg.zip
+      PANVK_SHA256: b611ea3217b28b8e965cd6ecfc622f0fef59f00c19ea1b417092e13c23038630
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags give the app version
+
+      # The prebuilt iOS guest components, GPU host and driver below are v0.4's;
+      # build the app and ikernel from the same tag so the wire formats match.
+      - name: Source at v0.4
+        run: git checkout -q v0.4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+
+      - name: Android SDK + NDK 29
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -d "$ANDROID_NDK"
+
+      - name: Prebuilt parts from the official APK
+        run: |
+          curl -fsSL -o official.apk "$OFFICIAL_APK_URL"
+          echo "$OFFICIAL_APK_SHA256  official.apk" | sha256sum -c -
+          rm -rf /tmp/official && mkdir -p /tmp/official
+          unzip -q official.apk -d /tmp/official
+
+          # iOS guest components
+          mkdir -p build/camera build/guest-audio build/guest-installer build/guest-dns
+          cp /tmp/official/assets/camera/ISP.mediacapture build/camera/
+          cp -R /tmp/official/assets/audio/iDroidAudio.driver build/guest-audio/
+          cp /tmp/official/assets/daemons/idroid-installd build/guest-installer/
+          cp /tmp/official/assets/daemons/idroid-dns build/guest-dns/
+
+          # The GPU stack: host, library, compiler and the Metal bundle
+          mkdir -p build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/gpu/driver
+          cp /tmp/official/lib/arm64-v8a/libgpuhost.so build/gpu/host/bin/gpu-host
+          cp /tmp/official/lib/arm64-v8a/libreims_vgpu.so build/gpu/host/lib/
+          cp /tmp/official/lib/arm64-v8a/libreims_vgpu_compile.so build/gpu/host/bin/reims-vgpu-compile
+          cp -R /tmp/official/assets/gpu/reims-graphics.bundle build/gpu/bundle/
+
+          # The Vulkan loader shim and libadrenotools' hooks
+          cp /tmp/official/lib/arm64-v8a/libidroid_vulkan.so build/gpu/driver/
+          cp /tmp/official/lib/arm64-v8a/libmain_hook.so /tmp/official/lib/arm64-v8a/libhook_impl.so \
+             /tmp/official/lib/arm64-v8a/libfile_redirect_hook.so /tmp/official/lib/arm64-v8a/libgsl_alloc_hook.so \
+             build/gpu/driver/
+          ls -l build/camera build/guest-audio build/guest-installer build/guest-dns \
+                build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/gpu/driver
+
+      - name: PanVK driver (Mali-G610, Vulkan on mali_kbase)
+        run: |
+          curl -fsSL -o panvk.zip "$PANVK_URL"
+          echo "$PANVK_SHA256  panvk.zip" | sha256sum -c -
+          rm -rf /tmp/panvk && mkdir -p /tmp/panvk
+          unzip -q panvk.zip -d /tmp/panvk
+          cp /tmp/panvk/libvulkan_panfrost.so build/gpu/driver/libvulkan_freedreno.so
+          {
+            echo "== PanVK (libvulkan_freedreno.so), Mesa 26.3.0-devel"
+            echo "Built from Mesa and the zenithblue-oss/panvk-kbase-android series;"
+            echo "packaged by faux123 (panvk-faux123-driver-ace v1.1.9)."
+            echo
+            cat /tmp/official/assets/NOTICES.txt
+          } > build/gpu/driver/LICENSES.txt
+          ls -l build/gpu/driver
+
+      - name: ikernel
+        run: scripts/build.sh
+
+      - name: fwprep (Go, cgo)
+        run: scripts/build-fwprep.sh android
+
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          mkdir -p build
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > build/debug.keystore
+          else
+            keytool -genkeypair -keystore build/debug.keystore -storepass android -keypass android \
+              -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid rmx3562 debug"
+          fi
+
+      - name: APK
+        run: |
+          scripts/build-apk.sh | tee build/apk.log
+          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+          NAME=iDroid-rmx3562-$(git rev-parse --short HEAD)
+          mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
+          (cd out && sha256sum "$NAME.apk" > "$NAME.apk.sha256")
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iDroid-rmx3562
+          path: out/
+          if-no-files-found: error
