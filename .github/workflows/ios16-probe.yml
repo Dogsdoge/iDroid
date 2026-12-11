@@ -117,6 +117,10 @@ jobs:
         run: |
           set +e
           R="$IDROID_LOCAL_DIR/root"
+          sudo apt-get install -y -q gdb >/dev/null 2>&1
+          echo "=== gdb /bin/df ==="
+          gdb -batch -ex run -ex "bt 25" --args build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /bin/df > gdb.log 2>&1
+          grep -v '^\[.*\] ' gdb.log | tail -45
           for prog in /bin/df /bin/ps /sbin/launchd; do
             echo "=== $prog ==="
             timeout 90 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing "$prog" > "boot$(echo "$prog" | tr / _).log" 2>&1
