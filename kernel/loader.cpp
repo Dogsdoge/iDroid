@@ -49,11 +49,14 @@ struct WrMap {
 };
 
 char g_cache_dir[256];
+// The cache's main file name: arm64e on the phones, arm64 on an A11's iOS 16 root, whose
+// userland has no pointer authentication. Chosen from what the directory holds.
+char g_cache_name[64] = "dyld_shared_cache_arm64e";
 
 // The cache's main file as the guest names it: in g_cache_dir, wherever that is.
 const char* cache_guest_path() {
   static char p[320];
-  snprintf(p, sizeof p, "%s/dyld_shared_cache_arm64e", g_cache_dir);
+  snprintf(p, sizeof p, "%s/%s", g_cache_dir, g_cache_name);
   return p;
 }
 char g_wr_files[kMaxWrFiles][path::kMax];
@@ -73,8 +76,8 @@ T rd(const uint8_t* p) {
 }
 
 bool is_cache_file(const char* name) {
-  static const char kPrefix[] = "dyld_shared_cache_arm64e";
-  if (strncmp(name, kPrefix, sizeof kPrefix - 1) != 0) return false;
+  const size_t n = strlen(g_cache_name);
+  if (strncmp(name, g_cache_name, n) != 0) return false;
   const char* dot = strrchr(name, '.');
   if (!dot) return true;
   return strcmp(dot, ".atlas") != 0 && strcmp(dot, ".symbols") != 0 &&
@@ -563,10 +566,13 @@ const char* shared_cache_dir() {
                                       "/System/Library/Caches/com.apple.dyld"};
   static const char* found = nullptr;
   if (found) return found;
+  static const char* const kNames[] = {"dyld_shared_cache_arm64e", "dyld_shared_cache_arm64"};
   for (const char* d : kDirs) {
     char guest[path::kMax], host[path::kMax];
-    snprintf(guest, sizeof guest, "%s/dyld_shared_cache_arm64e", d);
-    if (path::resolve(guest, true, host) == 0 && access(host, R_OK) == 0) return found = d;
+    for (const char* n : kNames) {
+      snprintf(guest, sizeof guest, "%s/%s", d, n);
+      if (path::resolve(guest, true, host) == 0 && access(host, R_OK) == 0) return found = d;
+    }
   }
   return found = kDirs[0];
 }
@@ -584,12 +590,21 @@ void map_shared_cache(const char* guest_dir) {
   if (path::resolve(guest_dir, true, host) != 0) fatal("cache dir %s", guest_dir);
   DIR* d = opendir(host);
   if (!d) fatal("cache dir %s: %s", host, strerror(errno));
+  static const char* const kNames[] = {"dyld_shared_cache_arm64e", "dyld_shared_cache_arm64"};
+  for (const char* n : kNames) {
+    char p[path::kMax];
+    snprintf(p, sizeof p, "%s/%s", host, n);
+    if (access(p, R_OK) == 0) {
+      snprintf(g_cache_name, sizeof g_cache_name, "%s", n);
+      break;
+    }
+  }
   char main_path[path::kMax];
-  snprintf(main_path, sizeof main_path, "%s/dyld_shared_cache_arm64e", host);
+  snprintf(main_path, sizeof main_path, "%s/%s", host, g_cache_name);
   map_cache_file(main_path, true);
   if (!g_cache.base) fatal("no shared cache at %s", main_path);
   while (dirent* e = readdir(d)) {
-    if (!is_cache_file(e->d_name) || strcmp(e->d_name, "dyld_shared_cache_arm64e") == 0) continue;
+    if (!is_cache_file(e->d_name) || strcmp(e->d_name, g_cache_name) == 0) continue;
     char p[path::kMax];
     snprintf(p, sizeof p, "%s/%s", host, e->d_name);
     map_cache_file(p, false);
