@@ -401,11 +401,18 @@ var patchesByCache = map[string][]codePatch{
 
 // selectCodePatches chooses the patches for the cache in dir, for the calls that follow.
 func selectCodePatches(dir string) {
-	activePatches = codePatches
+	activePatches = nil
 	replaced.Lock()
 	replaced.uuid, replaced.words = "", map[uint64]uint32{}
 	replaced.Unlock()
-	f, err := os.Open(filepath.Join(dir, cacheBase(dir)))
+	base := cacheBase(dir)
+	if !strings.Contains(base, "arm64e") {
+		// An arm64 root's userland has no pointer authentication: the patches that make an
+		// arm64e cache run here have no site to change.
+		return
+	}
+	activePatches = codePatches
+	f, err := os.Open(filepath.Join(dir, base))
 	if err != nil {
 		return
 	}
