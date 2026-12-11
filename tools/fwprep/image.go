@@ -131,28 +131,37 @@ func (img *image) containers() []int64 {
 // gptPartitions is where a GPT disk image says its partitions start: the APFS container of
 // an iOS 16 System image is one of them, the disk's own first block being just the header.
 func (img *image) gptPartitions() []int64 {
-	var hdr [92]byte
-	if _, err := img.source.ReadAt(hdr[:], 512); err != nil || string(hdr[:8]) != "EFI PART" {
-		return nil
-	}
-	entryLBA := int64(binary.LittleEndian.Uint64(hdr[72:]))
-	count := int64(binary.LittleEndian.Uint32(hdr[80:]))
-	size := int64(binary.LittleEndian.Uint32(hdr[84:]))
-	if count <= 0 || count > 256 || size < 128 || size > 4096 || entryLBA <= 0 {
-		return nil
-	}
-	table := make([]byte, count*size)
-	if _, err := img.source.ReadAt(table, entryLBA*512); err != nil {
-		return nil
-	}
-	var out []int64
-	for i := int64(0); i < count; i++ {
-		e := table[i*size:]
-		if first := int64(binary.LittleEndian.Uint64(e[32:])); first > 0 {
-			out = append(out, first*512)
+	// A disk image's header is the second sector; a partition image's is the first.
+	for _, header := range []int64{512, 0} {
+		var hdr [92]byte
+		if _, err := img.source.ReadAt(hdr[:], header); err != nil || string(hdr[:8]) != "EFI PART" {
+			continue
 		}
+		entryLBA := int64(binary.LittleEndian.Uint64(hdr[72:]))
+		count := int64(binary.LittleEndian.Uint32(hdr[80:]))
+		size := int64(binary.LittleEndian.Uint32(hdr[84:]))
+		if count <= 0 || count > 256 || size < 128 || size > 4096 || entryLBA <= 0 {
+			continue
+		}
+		// The header's own sector number says where the table is counted from.
+		base := header
+		if header == 512 {
+			base = 0
+		}
+		table := make([]byte, count*size)
+		if _, err := img.source.ReadAt(table, base+entryLBA*512); err != nil {
+			continue
+		}
+		var out []int64
+		for i := int64(0); i < count; i++ {
+			e := table[i*size:]
+			if first := int64(binary.LittleEndian.Uint64(e[32:])); first > 0 {
+				out = append(out, base+first*512)
+			}
+		}
+		return out
 	}
-	return out
+	return nil
 }
 
 func (img *image) Close() error {
