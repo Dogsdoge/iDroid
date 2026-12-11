@@ -158,25 +158,33 @@ func (img *image) gpt() ([]int64, string) {
 		if count <= 0 || count > 256 || size < 128 || size > 4096 || entryLBA <= 0 {
 			continue
 		}
-		base := header - current*512
-		at := base + entryLBA*512
-		if at < 0 || at >= img.size {
-			note += fmt.Sprintf(" (table at %d is outside the image)", at)
-			continue
-		}
-		table := make([]byte, count*size)
-		if _, err := img.source.ReadAt(table, at); err != nil {
-			note += fmt.Sprintf(" (reading at %d: %v)", at, err)
-			continue
-		}
-		var out []int64
-		for i := int64(0); i < count; i++ {
-			e := table[i*size:]
-			if first := int64(binary.LittleEndian.Uint64(e[32:])); first > 0 {
-				out = append(out, base+first*512)
+		// The header's currentLBA is not always what the file agrees with (iOS 16's System
+		// image says 1 in its first sector), so try each reading of where LBA 0 is and keep
+		// the first that yields plausible partitions.
+		for _, base := range []int64{header - current*512, 0, header} {
+			at := base + entryLBA*512
+			if at < 0 || at >= img.size {
+				continue
+			}
+			table := make([]byte, count*size)
+			if _, err := img.source.ReadAt(table, at); err != nil {
+				continue
+			}
+			var out []int64
+			for i := int64(0); i < count; i++ {
+				e := table[i*size:]
+				first := int64(binary.LittleEndian.Uint64(e[32:]))
+				last := int64(binary.LittleEndian.Uint64(e[40:]))
+				if first > 0 && last > first && first*512 < img.size {
+					out = append(out, base+first*512)
+				}
+			}
+			if len(out) > 0 {
+				return out, note + fmt.Sprintf(" (table read from %d)", at)
 			}
 		}
-		return out, note
+		note += " (every reading of the table was empty)"
+		continue
 	}
 	return nil, note
 }
