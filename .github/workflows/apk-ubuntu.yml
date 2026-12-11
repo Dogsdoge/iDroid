@@ -28,9 +28,8 @@ jobs:
           fetch-depth: 0   # tags give the app version
 
       # The prebuilt iOS guest components, GPU host and driver below are v0.4's;
-      # build the app and ikernel from the same tag so the wire formats match.
-      - name: Source at v0.4
-        run: git checkout -q v0.4
+      # the app, ikernel and fwprep are this tree's: a device port lives here, not in v0.4.
+      # (Guest-side changes for iOS 16 need a macOS job; see docs/PLAN-20261211-IPHONEX-IOS16.md.)
 
       - uses: actions/setup-java@v4
         with:
