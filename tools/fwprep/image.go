@@ -65,6 +65,14 @@ func openImageSource(path string, source io.ReaderAt, size int64) (*image, error
 		}
 		img.source, img.size = r, r.Size()
 	}
+	// iOS 16's members are UDIF disk images; decode them to a flat APFS container.
+	if isUDIF(source, img.size) {
+		u, err := openUDIF(source, img.size)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		img.source, img.size = u, u.Size()
+	}
 	return img, nil
 }
 
