@@ -85,9 +85,14 @@ jobs:
           rm -f "$IDROID_LOCAL_DIR/fw.ipsw"
           # The 16 images are UDIF .dmg; fwprep decodes UDIF itself (tools/fwprep/udif.go).
           ls -l "$IDROID_LOCAL_DIR/firmware"
-          time build/host/fwprep install -device iPhone10,3 \
+          if ! time build/host/fwprep install -device iPhone10,3 \
             -firmware "$IDROID_LOCAL_DIR/firmware" \
-            -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" 2>&1 | grep -v '^progress ' | tail -80
+            -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1; then
+            echo "=== install failed; head ==="; grep -v '^progress ' install.log | head -40
+            echo "=== tail ==="; grep -v '^progress ' install.log | tail -40
+            exit 1
+          fi
+          grep -v '^progress ' install.log | tail -40
           du -sh "$IDROID_LOCAL_DIR/root" || true
           df -h "$IDROID_LOCAL_DIR"
       - name: Boot
