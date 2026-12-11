@@ -405,7 +405,7 @@ func selectCodePatches(dir string) {
 	replaced.Lock()
 	replaced.uuid, replaced.words = "", map[uint64]uint32{}
 	replaced.Unlock()
-	f, err := os.Open(filepath.Join(dir, "dyld_shared_cache_arm64e"))
+	f, err := os.Open(filepath.Join(dir, cacheBase(dir)))
 	if err != nil {
 		return
 	}
@@ -629,7 +629,7 @@ func hostHWCap(bit uint64) bool {
 // use for (the symbols, the atlas).
 func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	selectCodePatches(dir)
-	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
+	all, err := filepath.Glob(filepath.Join(dir, cacheBase(dir)+"*"))
 	if err != nil {
 		return err
 	}
@@ -734,12 +734,13 @@ func mapFile(path string, fn func(b []byte) error) error {
 // patchCache makes the code patches alone, in a prepared cache: for a patch added since.
 func patchCache(dir string) error {
 	selectCodePatches(dir)
-	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
+	base := cacheBase(dir)
+	all, err := filepath.Glob(filepath.Join(dir, base+"*"))
 	if err != nil {
 		return err
 	}
 	for _, p := range all {
-		if !cacheFileName.MatchString(filepath.Base(p)) {
+		if !isCacheFileName(filepath.Base(p), base) {
 			continue
 		}
 		if err := mapFile(p, func(b []byte) error {
@@ -767,7 +768,7 @@ func refreshWatchCachePatches(root string) error {
 		return nil
 	}
 	dir := filepath.Join(root, "System/Library/Caches/com.apple.dyld")
-	if _, err := os.Stat(filepath.Join(dir, "dyld_shared_cache_arm64e")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, cacheBase(dir))); err != nil {
 		return nil // no cache yet: an install prepares it with this list
 	}
 	stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
@@ -787,21 +788,43 @@ func refreshWatchCachePatches(root string) error {
 // system has them (APFS: only the blocks the preparation changes take space), for
 // prepareCache to prepare: the main file and its subcaches, not the symbols, the atlas or
 // what other tools leave beside them (ipsw's .a2s).
-var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
+// cacheBase is the cache's base name in dir: arm64e for the phones, arm64 for an A11's iOS 16
+// root, whose userland has no pointer authentication and so is not arm64e.
+func cacheBase(dir string) string {
+	for _, n := range []string{"dyld_shared_cache_arm64e", "dyld_shared_cache_arm64"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			return n
+		}
+	}
+	return "dyld_shared_cache_arm64e"
+}
+
+var cacheSuffix = regexp.MustCompile(`^\.[0-9]+(\.dyld[a-z]+)?$`)
+
+// isCacheFileName says whether name is the cache itself or one of its subcaches, not the
+// symbols, the atlas or another tool's files.
+func isCacheFileName(name, base string) bool {
+	if !strings.HasPrefix(name, base) {
+		return false
+	}
+	rest := name[len(base):]
+	return rest == "" || cacheSuffix.MatchString(rest)
+}
 
 func cloneCache(src, dir string) error {
-	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e*"))
+	base := cacheBase(src)
+	all, err := filepath.Glob(filepath.Join(src, base+"*"))
 	if err != nil {
 		return err
 	}
 	if len(all) == 0 {
-		return fmt.Errorf("no dyld_shared_cache_arm64e* in %s", src)
+		return fmt.Errorf("no %s* in %s", base, src)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	for _, p := range all {
-		if !cacheFileName.MatchString(filepath.Base(p)) {
+		if !isCacheFileName(filepath.Base(p), base) {
 			continue
 		}
 		to := filepath.Join(dir, filepath.Base(p))
