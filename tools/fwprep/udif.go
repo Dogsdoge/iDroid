@@ -3,23 +3,26 @@
 package main
 
 import (
+	"bytes"
 	"compress/bzip2"
 	"compress/zlib"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 
-	"github.com/blacktop/go-plist"
 	"github.com/blacktop/lzfse-cgo"
 )
 
-// A UDIF disk image (.dmg): iOS 16's System and cryptex members are these, where iOS 27's
-// AEA archives hold a raw APFS container. The image is a data fork cut into blocks by an
-// XML plist in the resource fork; each BLKX table says, per block, what it is (zero fill,
-// raw, zlib, bzip2 or LZFSE) and where it sits. udifReader decodes a block at a time, so a
-// 4.7 GB member is never held whole, and fwprep's APFS reader sees a flat image.
+// A UDIF disk image (.dmg): iOS 16's System member is one, where iOS 27's AEA archives hold
+// a raw APFS container. The image is a data fork cut into blocks by an XML plist in the
+// resource fork; each BLKX table says, per block, what it is (zero fill, raw, zlib, bzip2 or
+// LZFSE) and where it sits. udifReader decodes a block at a time, so a 4.7 GB member is never
+// held whole, and fwprep's APFS reader sees a flat image.
 
 const (
 	udifZero  = 0x00000000
@@ -32,9 +35,9 @@ const (
 )
 
 type udifChunk struct {
-	typ               uint32
-	out, outLen       int64 // where the decoded bytes go
-	in, inLen         int64 // where the encoded bytes are
+	typ         uint32
+	out, outLen int64 // where the decoded bytes go
+	in, inLen   int64 // where the encoded bytes are
 }
 
 type udifReader struct {
@@ -69,26 +72,20 @@ func openUDIF(src io.ReaderAt, size int64) (*udifReader, error) {
 	xmlOff := int64(binary.BigEndian.Uint64(trailer[216:]))
 	xmlLen := int64(binary.BigEndian.Uint64(trailer[224:]))
 	sectors := int64(binary.BigEndian.Uint64(trailer[492:]))
-	if xmlLen <= 0 || xmlLen > 64<<20 {
-		return nil, fmt.Errorf("UDIF without a usable plist (%d bytes)", xmlLen)
+	if xmlLen <= 0 || xmlLen > 64<<20 || xmlOff <= 0 || xmlOff+xmlLen > size {
+		return nil, fmt.Errorf("UDIF without a usable plist (%d at %d)", xmlLen, xmlOff)
 	}
-	xml := make([]byte, xmlLen)
-	if _, err := src.ReadAt(xml, xmlOff); err != nil {
+	plistXML := make([]byte, xmlLen)
+	if _, err := src.ReadAt(plistXML, xmlOff); err != nil {
 		return nil, err
 	}
-	var pl struct {
-		ResourceFork struct {
-			Blkx []struct {
-				Data []byte
-			} `plist:"blkx"`
-		} `plist:"resource-fork"`
-	}
-	if _, err := plist.Unmarshal(xml, &pl); err != nil {
-		return nil, fmt.Errorf("UDIF plist: %w", err)
+	blkx, err := udifBlkx(plistXML)
+	if err != nil {
+		return nil, err
 	}
 	r := &udifReader{src: src, size: sectors * 512, cache: map[int][]byte{}}
-	for _, b := range pl.ResourceFork.Blkx {
-		if err := r.addBlkx(b.Data, dataOff); err != nil {
+	for _, b := range blkx {
+		if err := r.addBlkx(b, dataOff); err != nil {
 			return nil, err
 		}
 	}
@@ -229,5 +226,63 @@ func (r *udifReader) chunk(i int) ([]byte, error) {
 		r.cache = map[int][]byte{}
 	}
 	r.cache[i] = out
+	return out, nil
+}
+
+// udifBlkx pulls the base64 BLKX tables out of the UDIF plist. The plist's keys are <key>
+// elements rather than element names, so this walks the tokens: a <key>blkx</key> opens the
+// array, and an entry's <key>Data</key> gives the table in the <data> that follows.
+func udifBlkx(plistXML []byte) ([][]byte, error) {
+	dec := xml.NewDecoder(bytes.NewReader(plistXML))
+	var out [][]byte
+	inArray, expectData, haveData := false, false, false
+	var data []byte
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("UDIF plist: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "key":
+				var k string
+				if err := dec.DecodeElement(&k, &t); err != nil {
+					return nil, fmt.Errorf("UDIF plist: %w", err)
+				}
+				if inArray {
+					expectData = k == "Data"
+				} else if k == "blkx" {
+					inArray = true
+				}
+			case "data":
+				if expectData {
+					var text string
+					if err := dec.DecodeElement(&text, &t); err != nil {
+						return nil, fmt.Errorf("UDIF plist: %w", err)
+					}
+					b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
+					if err != nil {
+						return nil, fmt.Errorf("UDIF plist: %w", err)
+					}
+					data, haveData, expectData = b, true, false
+				}
+			}
+		case xml.EndElement:
+			if t.Name.Local == "dict" && inArray && haveData {
+				out = append(out, data)
+				data, haveData = nil, false
+			}
+			if t.Name.Local == "array" && inArray {
+				inArray = false
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("UDIF plist without BLKX tables")
+	}
 	return out, nil
 }
