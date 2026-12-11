@@ -24,10 +24,11 @@ import (
 // decrypted as it is read (with the key from Apple's key server). Its source allows
 // concurrent reads; an apfs.Reader does not, so each goroutine takes one of its own.
 type image struct {
-	path   string
-	file   *os.File
-	source io.ReaderAt
-	size   int64
+	path    string
+	file    *os.File
+	source  io.ReaderAt
+	size    int64
+	gptNote string // what the partition table looked like, for a failed open
 }
 
 // workers is how many files are unpacked at once: one a processor.
@@ -94,7 +95,8 @@ func (img *image) reader() (*apfs.Reader, error) {
 	}
 	head := make([]byte, 64)
 	img.source.ReadAt(head, 0)
-	return nil, fmt.Errorf("%s: %w (first bytes %x, APFS containers at %v)", img.path, first, head, img.containers())
+	return nil, fmt.Errorf("%s: %w (first bytes %x, APFS containers at %v; %s)", img.path, first, head,
+		img.containers(), img.gptNote)
 }
 
 // containers is where an APFS superblock ('NXSB' 32 bytes in) may start: 0 for a bare
@@ -119,10 +121,13 @@ func (img *image) containers() []int64 {
 			}
 		}
 	}
-	for _, at := range img.gptPartitions() {
-		if !seen[at] {
-			seen[at] = true
-			out = append(out, at)
+	if parts, note := img.gpt(); len(note) > 0 {
+		img.gptNote = note
+		for _, at := range parts {
+			if !seen[at] {
+				seen[at] = true
+				out = append(out, at)
+			}
 		}
 	}
 	return out
@@ -131,25 +136,37 @@ func (img *image) containers() []int64 {
 // gptPartitions is where a GPT disk image says its partitions start: the APFS container of
 // an iOS 16 System image is one of them, the disk's own first block being just the header.
 func (img *image) gptPartitions() []int64 {
-	// A disk image's header is the second sector; a partition image's is the first.
+	out, _ := img.gpt()
+	return out
+}
+
+// gpt reads the partition table, if the image has one, and says what it found when it could
+// not. A disk image keeps its header in the second sector; a partition image (iOS 16's
+// System volume) in the first, where currentLBA says which sector the file starts at.
+func (img *image) gpt() ([]int64, string) {
+	var note string
 	for _, header := range []int64{512, 0} {
 		var hdr [92]byte
 		if _, err := img.source.ReadAt(hdr[:], header); err != nil || string(hdr[:8]) != "EFI PART" {
 			continue
 		}
+		current := int64(binary.LittleEndian.Uint64(hdr[24:]))
 		entryLBA := int64(binary.LittleEndian.Uint64(hdr[72:]))
 		count := int64(binary.LittleEndian.Uint32(hdr[80:]))
 		size := int64(binary.LittleEndian.Uint32(hdr[84:]))
+		note = fmt.Sprintf("GPT header at %d: current LBA %d, table at %d, %d entries of %d", header, current, entryLBA, count, size)
 		if count <= 0 || count > 256 || size < 128 || size > 4096 || entryLBA <= 0 {
 			continue
 		}
-		// The header's own sector number says where the table is counted from.
-		base := header
-		if header == 512 {
-			base = 0
+		base := header - current*512
+		at := base + entryLBA*512
+		if at < 0 || at >= img.size {
+			note += fmt.Sprintf(" (table at %d is outside the image)", at)
+			continue
 		}
 		table := make([]byte, count*size)
-		if _, err := img.source.ReadAt(table, base+entryLBA*512); err != nil {
+		if _, err := img.source.ReadAt(table, at); err != nil {
+			note += fmt.Sprintf(" (reading at %d: %v)", at, err)
 			continue
 		}
 		var out []int64
@@ -159,9 +176,9 @@ func (img *image) gptPartitions() []int64 {
 				out = append(out, base+first*512)
 			}
 		}
-		return out
+		return out, note
 	}
-	return nil
+	return nil, note
 }
 
 func (img *image) Close() error {
