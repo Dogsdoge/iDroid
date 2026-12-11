@@ -117,7 +117,7 @@ jobs:
         run: |
           set +e
           R="$IDROID_LOCAL_DIR/root"
-          for prog in /usr/bin/true /bin/ls /sbin/launchd; do
+          for prog in /bin/df /bin/ps /sbin/launchd; do
             echo "=== $prog ==="
             timeout 90 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing "$prog" > "boot$(echo "$prog" | tr / _).log" 2>&1
             echo "exit $?"
