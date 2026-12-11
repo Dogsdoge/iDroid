@@ -32,6 +32,10 @@ const (
 	udifLZFSE = 0x80000007
 	udifSkip  = 0x7ffffffe // a comment, no blocks
 	udifLast  = 0xffffffff
+
+	// BLKX tables put their 40-byte descriptors after a 204-byte header ('mish' and its
+	// checksum), not 200: the last four bytes are the padding before the first descriptor.
+	udifBLKXHeader = 204
 )
 
 type udifChunk struct {
@@ -108,7 +112,7 @@ func (r *udifReader) addBlkx(b []byte, dataOff int64) error {
 	}
 	n := int(binary.BigEndian.Uint32(b[36:]))
 	for i := 0; i < n; i++ {
-		off := 200 + i*40
+		off := udifBLKXHeader + i*40
 		if off+40 > len(b) {
 			break
 		}
@@ -122,6 +126,9 @@ func (r *udifReader) addBlkx(b []byte, dataOff int64) error {
 		clen := int64(binary.BigEndian.Uint64(b[off+32:]))
 		if typ == udifSkip {
 			continue
+		}
+		if sector < 0 || count < 0 || coff < 0 || clen < 0 || count > 1<<24 || clen > 1<<40 {
+			return fmt.Errorf("BLKX block %d: type %#x sector %d count %d at %d+%d", i, typ, sector, count, coff, clen)
 		}
 		r.chunks = append(r.chunks, udifChunk{typ: typ, out: sector * 512, outLen: count * 512,
 			in: dataOff + coff, inLen: clen})
