@@ -75,11 +75,17 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$IDROID_LOCAL_DIR/firmware"
-          time build/host/fwprep install -local-ipsw -device iPhone10,3 \
-            -firmware "$IDROID_LOCAL_DIR/firmware" \
-            -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" \
-            < "$IDROID_LOCAL_DIR/fw.ipsw" 2>&1 | grep -v '^progress ' | tail -80
+          # fwprep's -local-ipsw reads members in place and needs ZIP Store; the 16.7
+          # members are deflated (the cryptex 2.7 GB is 1.1 GB in the IPSW), so unpack
+          # them first. The app inflates the same way when it downloads (FirmwareDownload).
+          for m in Firmware/all_flash/DeviceTree.d22ap.im4p 087-86593-047.dmg 087-86698-044.dmg; do
+            unzip -p "$IDROID_LOCAL_DIR/fw.ipsw" "$m" > "$IDROID_LOCAL_DIR/firmware/$(basename "$m")"
+          done
+          ls -l "$IDROID_LOCAL_DIR/firmware"
           rm -f "$IDROID_LOCAL_DIR/fw.ipsw"
+          time build/host/fwprep install -device iPhone10,3 \
+            -firmware "$IDROID_LOCAL_DIR/firmware" \
+            -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" 2>&1 | grep -v '^progress ' | tail -80
           du -sh "$IDROID_LOCAL_DIR/root" || true
           df -h "$IDROID_LOCAL_DIR"
       - name: Boot
