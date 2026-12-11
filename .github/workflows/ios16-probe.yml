@@ -103,6 +103,7 @@ jobs:
             -firmware "$IDROID_LOCAL_DIR/firmware" \
             -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1
           echo "install exit $?"
+          grep -v '^progress ' install.log | grep 'rebases' | head -20
           grep -v '^progress ' install.log | head -30
           grep -v '^progress ' install.log | tail -20
           du -sh "$IDROID_LOCAL_DIR/root" || true
