@@ -170,7 +170,9 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 			}
 			raw := le.Uint64(b[loc:])
 			delta := (raw & deltaMask) >> deltaShift
-			value := raw & valueMask
+			// Bit 63 is the signature mark of a signed pointer. ikernel runs with the
+			// pointer-authentication keys off, so the plain address is what it needs.
+			value := raw & valueMask &^ (uint64(1) << 63)
 			if value != 0 {
 				value += valueAdd
 				if value>>48 != 0 {
