@@ -83,12 +83,7 @@ jobs:
           done
           ls -l "$IDROID_LOCAL_DIR/firmware"
           rm -f "$IDROID_LOCAL_DIR/fw.ipsw"
-          # The 16 images are UDIF .dmg; fwprep reads a raw APFS container, so decode them.
-          sudo apt-get install -y -q dmg2img >/dev/null
-          for i in 087-86698-044 087-86593-047; do
-            dmg2img -i "$IDROID_LOCAL_DIR/firmware/$i.dmg" -o "$IDROID_LOCAL_DIR/firmware/$i.raw"
-            mv "$IDROID_LOCAL_DIR/firmware/$i.raw" "$IDROID_LOCAL_DIR/firmware/$i.dmg"
-          done
+          # The 16 images are UDIF .dmg; fwprep decodes UDIF itself (tools/fwprep/udif.go).
           ls -l "$IDROID_LOCAL_DIR/firmware"
           time build/host/fwprep install -device iPhone10,3 \
             -firmware "$IDROID_LOCAL_DIR/firmware" \
