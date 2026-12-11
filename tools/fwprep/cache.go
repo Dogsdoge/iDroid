@@ -125,6 +125,58 @@ func plainMappings(b []byte) ([]mapping, error) {
 	return out, nil
 }
 
+// applySlideV2 is the same for a cache whose slide info is version 2 (iOS 16 and older):
+// the header is laid out alike, but a rebase word packs a 51-bit offset in bits 0-50 and
+// the next rebase's distance, in 8-byte units, in bits 51-61.
+func applySlideV2(b []byte, m mapping) (int, error) {
+	if m.sfoff > uint64(len(b)) {
+		return 0, fmt.Errorf("slide info out of range (mapping at %#x)", m.addr)
+	}
+	s := b[m.sfoff:]
+	if len(s) < 24 {
+		return 0, fmt.Errorf("short slide info (mapping at %#x)", m.addr)
+	}
+	version, pageSize, count := le.Uint32(s), le.Uint32(s[4:]), le.Uint32(s[8:])
+	if version != 2 {
+		return 0, fmt.Errorf("slide info v%d not handled (mapping at %#x)", version, m.addr)
+	}
+	if uint64(count)*2+24 > uint64(len(s)) {
+		return 0, fmt.Errorf("slide info page table out of range (mapping at %#x)", m.addr)
+	}
+	valueAdd := le.Uint64(s[16:])
+	fixed := 0
+	for page := uint32(0); page < count; page++ {
+		start := le.Uint16(s[24+page*2:])
+		if start == 0x4000 { // DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE
+			continue
+		}
+		if start&0xC000 != 0 {
+			return fixed, fmt.Errorf("slide info page extras not handled (mapping at %#x)", m.addr)
+		}
+		delta := uint64(start)
+		for {
+			loc := m.foff + uint64(page)*uint64(pageSize) + delta
+			if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
+				return fixed, fmt.Errorf("rebase chain out of range (mapping at %#x)", m.addr)
+			}
+			raw := le.Uint64(b[loc:])
+			offset := raw & 0x7FFFFFFFFFFFF8
+			next := (raw >> 51) & 0x7FF
+			value := valueAdd + offset
+			if value>>48 != 0 {
+				return fixed, fmt.Errorf("rebase at %#x is not a user address (%#x)", loc, value)
+			}
+			le.PutUint64(b[loc:], value)
+			fixed++
+			if next == 0 {
+				break
+			}
+			delta += next * 8
+		}
+	}
+	return fixed, nil
+}
+
 func applySlideV5(b []byte, m mapping) (int, error) {
 	if m.sfoff > uint64(len(b)) {
 		return 0, fmt.Errorf("slide info out of range (mapping at %#x)", m.addr)
@@ -700,7 +752,18 @@ func prepareCacheFile(path string, o Options) error {
 			if m.sfsize == 0 {
 				continue
 			}
-			if _, err := applySlideV5(b, m); err != nil {
+			starts := b[m.sfoff:]
+			version := uint32(0)
+			if len(starts) >= 4 {
+				version = le.Uint32(starts)
+			}
+			var err error
+			if version == 2 {
+				_, err = applySlideV2(b, m)
+			} else {
+				_, err = applySlideV5(b, m)
+			}
+			if err != nil {
 				return err
 			}
 		}
