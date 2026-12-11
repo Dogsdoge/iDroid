@@ -51,6 +51,8 @@ type udifReader struct {
 
 	mu    sync.Mutex
 	cache map[int][]byte
+
+	note string // the BLKX header, for a failed open
 }
 
 func isUDIF(src io.ReaderAt, size int64) bool {
@@ -117,6 +119,12 @@ func (r *udifReader) addBlkx(b []byte, dataOff int64) error {
 		return fmt.Errorf("BLKX: bad header")
 	}
 	n := int(binary.BigEndian.Uint32(b[36:]))
+	first := int64(binary.BigEndian.Uint64(b[8:]))
+	sectors := int64(binary.BigEndian.Uint64(b[16:]))
+	data := int64(binary.BigEndian.Uint64(b[24:]))
+	buffers := binary.BigEndian.Uint32(b[32:])
+	r.note = fmt.Sprintf("mish v%d first %d sectors %d data %d buffers %d blocks %d of %d bytes",
+		binary.BigEndian.Uint32(b[4:]), first, sectors, data, buffers, n, len(b))
 	for i := 0; i < n; i++ {
 		off := udifBLKXHeader + i*40
 		if off+40 > len(b) {
@@ -147,7 +155,7 @@ func (r *udifReader) Size() int64 { return r.size }
 // describe says what the image holds, for an error that has to explain a failed open.
 func (r *udifReader) describe() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "UDIF %d bytes in %d blocks:", r.size, len(r.chunks))
+	fmt.Fprintf(&b, "UDIF %d bytes in %d blocks (%s):", r.size, len(r.chunks), r.note)
 	for i := 0; i < len(r.chunks) && i < 10; i++ {
 		c := r.chunks[i]
 		fmt.Fprintf(&b, " [%d: type %#x out %d+%d in %d+%d]", i, c.typ, c.out, c.outLen, c.in, c.inLen)
