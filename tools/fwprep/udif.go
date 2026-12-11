@@ -138,6 +138,17 @@ func (r *udifReader) addBlkx(b []byte, dataOff int64) error {
 
 func (r *udifReader) Size() int64 { return r.size }
 
+// describe says what the image holds, for an error that has to explain a failed open.
+func (r *udifReader) describe() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "UDIF %d bytes in %d blocks:", r.size, len(r.chunks))
+	for i := 0; i < len(r.chunks) && i < 10; i++ {
+		c := r.chunks[i]
+		fmt.Fprintf(&b, " [%d: type %#x out %d+%d in %d+%d]", i, c.typ, c.out, c.outLen, c.in, c.inLen)
+	}
+	return b.String()
+}
+
 func (r *udifReader) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, fmt.Errorf("read at %d", off)
