@@ -118,13 +118,17 @@ func (r *udifReader) addBlkx(b []byte, dataOff int64) error {
 	if len(b) < 200 || string(b[:4]) != "mish" {
 		return fmt.Errorf("BLKX: bad header")
 	}
-	n := int(binary.BigEndian.Uint32(b[36:]))
+	// The 4-byte field at 36 is not the descriptor count (iOS 16's tables say 3 where
+	// the table holds thousands): take the count from the table's own length and stop at
+	// the terminator.
+	n := (len(b) - udifBLKXHeader) / 40
 	first := int64(binary.BigEndian.Uint64(b[8:]))
 	sectors := int64(binary.BigEndian.Uint64(b[16:]))
 	data := int64(binary.BigEndian.Uint64(b[24:]))
 	buffers := binary.BigEndian.Uint32(b[32:])
-	r.note = fmt.Sprintf("mish v%d first %d sectors %d data %d buffers %d blocks %d of %d bytes",
-		binary.BigEndian.Uint32(b[4:]), first, sectors, data, buffers, n, len(b))
+	r.note = fmt.Sprintf("mish v%d first %d sectors %d data %d buffers %d blocks %d of %d bytes (header said %d)",
+		binary.BigEndian.Uint32(b[4:]), first, sectors, data, buffers, n, len(b),
+		binary.BigEndian.Uint32(b[36:]))
 	for i := 0; i < n; i++ {
 		off := udifBLKXHeader + i*40
 		if off+40 > len(b) {
