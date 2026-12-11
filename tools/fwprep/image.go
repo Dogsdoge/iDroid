@@ -77,11 +77,48 @@ func openImageSource(path string, source io.ReaderAt, size int64) (*image, error
 }
 
 func (img *image) reader() (*apfs.Reader, error) {
-	r, err := apfs.OpenReader(img.source, img.size)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", img.path, err)
+	var first error
+	for _, off := range img.containers() {
+		src, size := img.source, img.size
+		if off > 0 {
+			src, size = io.NewSectionReader(img.source, off, img.size-off), img.size-off
+		}
+		r, err := apfs.OpenReader(src, size)
+		if err == nil {
+			return r, nil
+		}
+		if first == nil {
+			first = err
+		}
 	}
-	return r, nil
+	head := make([]byte, 64)
+	img.source.ReadAt(head, 0)
+	return nil, fmt.Errorf("%s: %w (first bytes %x, APFS containers at %v)", img.path, first, head, img.containers())
+}
+
+// containers is where an APFS superblock ('NXSB' 32 bytes in) may start: 0 for a bare
+// container, and anywhere a disk image (GPT and its partition) puts one in the first 32 MiB.
+func (img *image) containers() []int64 {
+	seen := map[int64]bool{0: true}
+	out := []int64{0}
+	const scan = 32 << 20
+	buf := make([]byte, 1<<20)
+	for off := int64(0); off < scan && off < img.size; off += int64(len(buf)) {
+		n, _ := img.source.ReadAt(buf, off)
+		if n < 36 {
+			break
+		}
+		for i := 0; i+36 <= n; i += 512 {
+			if string(buf[i+32:i+36]) != "NXSB" {
+				continue
+			}
+			if at := off + int64(i); !seen[at] {
+				seen[at] = true
+				out = append(out, at)
+			}
+		}
+	}
+	return out
 }
 
 func (img *image) Close() error {
