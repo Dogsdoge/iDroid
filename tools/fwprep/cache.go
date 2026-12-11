@@ -137,41 +137,72 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 		return 0, fmt.Errorf("short slide info (mapping at %#x)", m.addr)
 	}
 	version, pageSize, count := le.Uint32(s), le.Uint32(s[4:]), le.Uint32(s[8:])
+	extrasCount := le.Uint32(s[12:])
 	if version != 2 {
 		return 0, fmt.Errorf("slide info v%d not handled (mapping at %#x)", version, m.addr)
 	}
-	if uint64(count)*2+24 > uint64(len(s)) {
+	startsAt := uint64(24)
+	extrasAt := startsAt + uint64(count)*2
+	if extrasAt+uint64(extrasCount)*2 > uint64(len(s)) {
 		return 0, fmt.Errorf("slide info page table out of range (mapping at %#x)", m.addr)
 	}
 	valueAdd := le.Uint64(s[16:])
 	fixed := 0
+	// rebase rewrites the chained pointer at page+delta and says where the next one is
+	// (0 ends the chain).
+	rebase := func(page uint32, delta uint64) (uint64, error) {
+		loc := m.foff + uint64(page)*uint64(pageSize) + delta
+		if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
+			return 0, fmt.Errorf("rebase chain out of range (mapping at %#x, page %d, delta %#x)", m.addr, page, delta)
+		}
+		raw := le.Uint64(b[loc:])
+		offset := raw & 0x7FFFFFFFFFFFF8
+		next := (raw >> 51) & 0x7FF
+		value := valueAdd + offset
+		if value>>48 != 0 {
+			return 0, fmt.Errorf("rebase at %#x is not a user address (%#x, page %d, delta %#x)", loc, value, page, delta)
+		}
+		le.PutUint64(b[loc:], value)
+		fixed++
+		return next, nil
+	}
+	walk := func(page uint32, delta uint64) error {
+		for {
+			next, err := rebase(page, delta)
+			if err != nil {
+				return err
+			}
+			if next == 0 {
+				return nil
+			}
+			delta += next * 8
+		}
+	}
 	for page := uint32(0); page < count; page++ {
-		start := le.Uint16(s[24+page*2:])
+		start := le.Uint16(s[startsAt+uint64(page)*2:])
 		if start == 0x4000 { // DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE
 			continue
 		}
-		if start&0xC000 != 0 {
-			return fixed, fmt.Errorf("slide info page extras not handled (mapping at %#x)", m.addr)
+		if start&0x8000 == 0 { // a chain that starts in the page itself
+			if err := walk(page, uint64(start)); err != nil {
+				return fixed, err
+			}
+			continue
 		}
-		delta := uint64(start)
-		for {
-			loc := m.foff + uint64(page)*uint64(pageSize) + delta
-			if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
-				return fixed, fmt.Errorf("rebase chain out of range (mapping at %#x)", m.addr)
+		// The chain starts in page_extras[]: its low 14 bits index the table, each entry
+		// gives a delta in this page, and 0x8000 on an entry ends the chain.
+		for idx := uint32(start & 0x3FFF); ; idx++ {
+			if idx >= extrasCount {
+				return fixed, fmt.Errorf("slide info extra %d out of range (mapping at %#x, page %d), extras %d, start %#x",
+					idx, m.addr, page, extrasCount, start)
 			}
-			raw := le.Uint64(b[loc:])
-			offset := raw & 0x7FFFFFFFFFFFF8
-			next := (raw >> 51) & 0x7FF
-			value := valueAdd + offset
-			if value>>48 != 0 {
-				return fixed, fmt.Errorf("rebase at %#x is not a user address (%#x)", loc, value)
+			extra := le.Uint16(s[extrasAt+uint64(idx)*2:])
+			if err := walk(page, uint64(extra&0x3FFF)); err != nil {
+				return fixed, err
 			}
-			le.PutUint64(b[loc:], value)
-			fixed++
-			if next == 0 {
+			if extra&0x8000 != 0 {
 				break
 			}
-			delta += next * 8
 		}
 	}
 	return fixed, nil
