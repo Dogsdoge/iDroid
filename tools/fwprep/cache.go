@@ -170,12 +170,12 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 			}
 			raw := le.Uint64(b[loc:])
 			delta := (raw & deltaMask) >> deltaShift
-			// Bit 63 is the signature mark of a signed pointer. ikernel runs with the
-			// pointer-authentication keys off, so the plain address is what it needs.
-			value := raw & valueMask &^ (uint64(1) << 63)
+			// dyld's own loop keeps the masked value, bit 63 and all: iOS user space runs
+			// with top-byte-ignore, so the signature bits are not part of the address.
+			value := raw & valueMask
 			if value != 0 {
 				value += valueAdd
-				if value>>48 != 0 {
+				if (value &^ (uint64(1) << 63))>>48 != 0 {
 					head := s
 					if len(head) > 48 {
 						head = head[:48]
@@ -205,6 +205,10 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 		}
 		// Several chains: page_extras holds their starts from the low 14 bits on, and the
 		// entry with 0x8000 is the last.
+		if extrasCount == 0 {
+			return fixed, fmt.Errorf("slide info page %d starts in page_extras but the table is empty (mapping at %#x, start %#x)",
+				page, m.addr, start)
+		}
 		idx := uint64(start & 0x3FFF)
 		for ; idx < extrasCount; idx++ {
 			extra := le.Uint16(s[extrasOff+idx*2:])
@@ -790,6 +794,7 @@ func prepareCacheFile(path string, o Options) error {
 		if err != nil {
 			return err
 		}
+		rebases := 0
 		for _, m := range slide {
 			if m.sfsize == 0 {
 				continue
@@ -799,16 +804,19 @@ func prepareCacheFile(path string, o Options) error {
 			if len(starts) >= 4 {
 				version = le.Uint32(starts)
 			}
+			n := 0
 			var err error
 			if version == 2 {
-				_, err = applySlideV2(b, m)
+				n, err = applySlideV2(b, m)
 			} else {
-				_, err = applySlideV5(b, m)
+				n, err = applySlideV5(b, m)
 			}
 			if err != nil {
 				return err
 			}
+			rebases += n
 		}
+		fmt.Printf("cache %s: %d rebases\n", filepath.Base(path), rebases)
 		plain, err := plainMappings(b)
 		if err != nil {
 			return err
