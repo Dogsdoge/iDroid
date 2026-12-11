@@ -64,7 +64,10 @@ func isUDIF(src io.ReaderAt, size int64) bool {
 	return string(tail[:]) == "koly"
 }
 
-func openUDIF(src io.ReaderAt, size int64) (*udifReader, error) {
+// openUDIF decodes a UDIF image into its partitions: each BLKX table is one, and their
+// sector numbers are relative to it (every table starts at 0), so they cannot share an
+// address space. The caller opens the one that holds an APFS container.
+func openUDIF(src io.ReaderAt, size int64) ([]*udifReader, error) {
 	trailer := make([]byte, 512)
 	if _, err := src.ReadAt(trailer, size-512); err != nil {
 		return nil, err
@@ -87,21 +90,26 @@ func openUDIF(src io.ReaderAt, size int64) (*udifReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &udifReader{src: src, size: sectors * 512, cache: map[int][]byte{}}
+	var parts []*udifReader
 	for _, b := range blkx {
+		r := &udifReader{src: src, size: sectors * 512, cache: map[int][]byte{}}
 		if err := r.addBlkx(b, dataOff); err != nil {
 			return nil, err
 		}
+		if len(r.chunks) == 0 {
+			continue
+		}
+		sort.Slice(r.chunks, func(i, j int) bool { return r.chunks[i].out < r.chunks[j].out })
+		if last := r.chunks[len(r.chunks)-1]; last.out+last.outLen > r.size {
+			r.size = last.out + last.outLen
+		}
+		parts = append(parts, r)
 	}
-	if len(r.chunks) == 0 {
+	if len(parts) == 0 {
 		return nil, fmt.Errorf("UDIF with no blocks")
 	}
-	sort.Slice(r.chunks, func(i, j int) bool { return r.chunks[i].out < r.chunks[j].out })
-	if r.size == 0 {
-		last := r.chunks[len(r.chunks)-1]
-		r.size = last.out + last.outLen
-	}
-	return r, nil
+	sort.Slice(parts, func(i, j int) bool { return parts[i].size > parts[j].size })
+	return parts, nil
 }
 
 // addBlkx reads one BLKX table: 'mish', the first sector, the block count, then 40-byte
