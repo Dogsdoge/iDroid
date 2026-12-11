@@ -174,8 +174,12 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 			if value != 0 {
 				value += valueAdd
 				if value>>48 != 0 {
-					return fmt.Errorf("rebase at %#x is not a user address (%#x, raw %#x, page %d, offset %#x, page size %d, delta mask %#x, value add %#x, starts %d, extras %d)",
-						loc, value, raw, page, offset, pageSize, deltaMask, valueAdd, startsCount, extrasCount)
+					head := s
+					if len(head) > 48 {
+						head = head[:48]
+					}
+					return fmt.Errorf("rebase at %#x is not a user address (%#x, raw %#x, page %d, offset %#x, start %#x, page size %d, delta mask %#x, value add %#x, starts %d, extras %d, sfoff %#x, header %x)",
+						loc, value, raw, page, offset, le.Uint16(s[startsOff+page*2:]), pageSize, deltaMask, valueAdd, startsCount, extrasCount, m.sfoff, head)
 				}
 			}
 			le.PutUint64(b[loc:], value)
