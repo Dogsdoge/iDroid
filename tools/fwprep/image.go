@@ -28,7 +28,13 @@ type image struct {
 	file    *os.File
 	source  io.ReaderAt
 	size    int64
-	gptNote string // what the partition table looked like, for a failed open
+	alts    []imagePart // a UDIF's other partitions, each its own address space
+	gptNote string      // what the partition table looked like, for a failed open
+}
+
+type imagePart struct {
+	source io.ReaderAt
+	size   int64
 }
 
 // workers is how many files are unpacked at once: one a processor.
@@ -67,19 +73,33 @@ func openImageSource(path string, source io.ReaderAt, size int64) (*image, error
 		}
 		img.source, img.size = r, r.Size()
 	}
-	// iOS 16's members are UDIF disk images; decode them to a flat APFS container.
+	// iOS 16's members are UDIF disk images: one per partition, the first the largest.
 	if isUDIF(source, img.size) {
-		u, err := openUDIF(source, img.size)
+		parts, err := openUDIF(source, img.size)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		img.source, img.size = u, u.Size()
+		for _, part := range parts {
+			img.alts = append(img.alts, imagePart{part, part.Size()})
+		}
+		img.source, img.size = parts[0], parts[0].Size()
+		img.alts = img.alts[1:]
 	}
 	return img, nil
 }
 
 func (img *image) reader() (*apfs.Reader, error) {
 	var first error
+	// A UDIF's partitions are separate address spaces: try each whole.
+	for _, part := range img.alts {
+		r, err := apfs.OpenReader(part.source, part.size)
+		if err == nil {
+			return r, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
 	for _, off := range img.containers() {
 		src, size := img.source, img.size
 		if off > 0 {
