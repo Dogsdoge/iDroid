@@ -25,6 +25,20 @@ enum Device {
             new long[] {51588L, 2415919104L, 8388608000L},
             new long[] {14_487_942_246L, 7_641_786_443L, 1_500_000_000L, 10_000_000L, 300_000_000L},
             50_000_000_000L, 1170f / 2532f, 1170),
+    /**
+     * iPhone X (iPhone10,3, D22AP), iOS 16.7.16: the last iOS whose userland is arm64, not
+     * arm64e. Its root and firmware live in files/iphonex, so the phone's 27-line ones stay.
+     * Its System volume and OS cryptex are plain APFS images, not AEA archives.
+     */
+    IPHONEX("iPhone10,3", "iPhone X", "iOS", "16.7.16", "20H392", "iphonex",
+            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/"
+                    + "1158E502-D76D-4226-AA06-ED5E30CD1111/"
+                    + "iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw",
+            6171035648L,
+            new String[] {"Firmware/all_flash/DeviceTree.d22ap.im4p", "087-86593-047.dmg", "087-86698-044.dmg"},
+            new long[] {33719L, 2743074816L, 4730814044L},
+            new long[] {8_200_000_000L, 4_700_000_000L, 1_200_000_000L, 10_000_000L, 300_000_000L},
+            24_000_000_000L, 1125f / 2436f, 1125),
     /** Apple Watch Series 9, 41 mm. Its firmware has no OS cryptex: the shared cache is on the System volume. */
     WATCH("Watch7,1", "Apple Watch Series 9", "watchOS", "27.2", "24S118", "watch",
             "https://updates.cdn-apple.com/2026FallFCS/fullrestores/142-48899/8300757E-0764-4393-ACB8-F3B486BF7D19/"
@@ -95,7 +109,7 @@ enum Device {
      * and it instead (styles kept).
      */
     CharSequence words(CharSequence text) {
-        if (this == PHONE || text == null) return text;
+        if (this == PHONE || this == IPHONEX || text == null) return text;
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder(text);
         String[][] swaps = {{PHONE.name, name}, {"iPhone", "Apple Watch"}, {PHONE.system, system}};
         for (String[] swap : swaps)

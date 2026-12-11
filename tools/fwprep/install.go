@@ -43,6 +43,9 @@ const phoneDevice = "iPhone14,7"
 // FirmwareDownload.java has the same members.
 var firmwares = map[string]firmwareSet{
 	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, deviceTree, deviceTreeSize},
+	// iPhone X, iOS 16.7.16 (20H392): the System volume and the OS cryptex are plain APFS
+	// images (087-86698-044 / 087-86593-047.dmg), not AEA archives.
+	"iPhone10,3": {6171035648, "087-86698-044.dmg", 4730814044, "087-86593-047.dmg", 2743074816, "DeviceTree.d22ap.im4p", 33719},
 	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "DeviceTree.n207sap.im4p", 39613},
 }
 
