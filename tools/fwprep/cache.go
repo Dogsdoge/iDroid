@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	"math/bits"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,71 +134,74 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 		return 0, fmt.Errorf("slide info out of range (mapping at %#x)", m.addr)
 	}
 	s := b[m.sfoff:]
-	if len(s) < 24 {
+	// struct dyld_cache_slide_info2: version, page_size, page_starts_offset and count,
+	// page_extras_offset and count, delta_mask, value_add; the two tables follow it, and
+	// their entries are offsets in units of 4 bytes.
+	if len(s) < 40 {
 		return 0, fmt.Errorf("short slide info (mapping at %#x)", m.addr)
 	}
-	version, pageSize, count := le.Uint32(s), le.Uint32(s[4:]), le.Uint32(s[8:])
-	extrasCount := le.Uint32(s[12:])
+	version := le.Uint32(s)
 	if version != 2 {
 		return 0, fmt.Errorf("slide info v%d not handled (mapping at %#x)", version, m.addr)
 	}
-	startsAt := uint64(24)
-	extrasAt := startsAt + uint64(count)*2
-	if extrasAt+uint64(extrasCount)*2 > uint64(len(s)) {
+	pageSize := uint64(le.Uint32(s[4:]))
+	startsOff := uint64(le.Uint32(s[8:]))
+	startsCount := uint64(le.Uint32(s[12:]))
+	extrasOff := uint64(le.Uint32(s[16:]))
+	extrasCount := uint64(le.Uint32(s[20:]))
+	deltaMask := le.Uint64(s[24:])
+	valueAdd := le.Uint64(s[32:])
+	valueMask := ^deltaMask
+	if deltaMask == 0 {
+		return 0, fmt.Errorf("slide info without a delta mask (mapping at %#x)", m.addr)
+	}
+	deltaShift := uint(bits.TrailingZeros64(deltaMask)) - 2
+	if startsOff+startsCount*2 > uint64(len(s)) || extrasOff+extrasCount*2 > uint64(len(s)) {
 		return 0, fmt.Errorf("slide info page table out of range (mapping at %#x)", m.addr)
 	}
-	valueAdd := le.Uint64(s[16:])
 	fixed := 0
-	// rebase rewrites the chained pointer at page+delta and says where the next one is
-	// (0 ends the chain).
-	rebase := func(page uint32, delta uint64) (uint64, error) {
-		loc := m.foff + uint64(page)*uint64(pageSize) + delta
-		if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
-			return 0, fmt.Errorf("rebase chain out of range (mapping at %#x, page %d, delta %#x)", m.addr, page, delta)
-		}
-		raw := le.Uint64(b[loc:])
-		offset := raw & 0x7FFFFFFFFFFFF8
-		next := (raw >> 51) & 0x7FF
-		value := valueAdd + offset
-		if value>>48 != 0 {
-			return 0, fmt.Errorf("rebase at %#x is not a user address (%#x, page %d, delta %#x)", loc, value, page, delta)
-		}
-		le.PutUint64(b[loc:], value)
-		fixed++
-		return next, nil
-	}
-	walk := func(page uint32, delta uint64) error {
+	// walk follows one chain: each location holds the next delta in its mask bits and the
+	// pointer, which value_add turns into a runtime address, in the rest.
+	walk := func(page, offset uint64) error {
 		for {
-			next, err := rebase(page, delta)
-			if err != nil {
-				return err
+			loc := m.foff + page*pageSize + offset
+			if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
+				return fmt.Errorf("rebase chain out of range (mapping at %#x, page %d, offset %#x)", m.addr, page, offset)
 			}
-			if next == 0 {
+			raw := le.Uint64(b[loc:])
+			delta := (raw & deltaMask) >> deltaShift
+			value := raw & valueMask
+			if value != 0 {
+				value += valueAdd
+				if value>>48 != 0 {
+					return fmt.Errorf("rebase at %#x is not a user address (%#x, page %d, offset %#x)", loc, value, page, offset)
+				}
+			}
+			le.PutUint64(b[loc:], value)
+			fixed++
+			if delta == 0 {
 				return nil
 			}
-			delta += next * 8
+			offset += delta
 		}
 	}
-	for page := uint32(0); page < count; page++ {
-		start := le.Uint16(s[startsAt+uint64(page)*2:])
+	for page := uint64(0); page < startsCount; page++ {
+		start := le.Uint16(s[startsOff+page*2:])
 		if start == 0x4000 { // DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE
 			continue
 		}
-		if start&0x8000 == 0 { // a chain that starts in the page itself
-			if err := walk(page, uint64(start)); err != nil {
+		if start&0x8000 == 0 { // one chain in the page, at start*4
+			if err := walk(page, uint64(start)*4); err != nil {
 				return fixed, err
 			}
 			continue
 		}
-		// The chain starts in page_extras[]: its low 14 bits index the table, each entry
-		// gives a delta in this page, and 0x8000 on an entry ends the chain.
-		for idx := uint32(start & 0x3FFF); ; idx++ {
-			if idx >= extrasCount {
-				return fixed, fmt.Errorf("slide info extra %d out of range (mapping at %#x, page %d), extras %d, start %#x",
-					idx, m.addr, page, extrasCount, start)
-			}
-			extra := le.Uint16(s[extrasAt+uint64(idx)*2:])
-			if err := walk(page, uint64(extra&0x3FFF)); err != nil {
+		// Several chains: page_extras holds their starts from the low 14 bits on, and the
+		// entry with 0x8000 is the last.
+		idx := uint64(start & 0x3FFF)
+		for ; idx < extrasCount; idx++ {
+			extra := le.Uint16(s[extrasOff+idx*2:])
+			if err := walk(page, uint64(extra&0x3FFF)*4); err != nil {
 				return fixed, err
 			}
 			if extra&0x8000 != 0 {
