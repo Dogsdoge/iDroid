@@ -95,8 +95,15 @@ func (img *image) reader() (*apfs.Reader, error) {
 	}
 	head := make([]byte, 64)
 	img.source.ReadAt(head, 0)
-	return nil, fmt.Errorf("%s: %w (first bytes %x, APFS containers at %v; %s)", img.path, first, head,
-		img.containers(), img.gptNote)
+	var at512, at1024 [64]byte
+	img.source.ReadAt(at512[:], 512)
+	img.source.ReadAt(at1024[:], 1024)
+	note := ""
+	if u, ok := img.source.(*udifReader); ok {
+		note = u.describe()
+	}
+	return nil, fmt.Errorf("%s: %w (first bytes %x, at 512 %x, at 1024 %x, APFS containers at %v; %s; %s)",
+		img.path, first, head, at512, at1024, img.containers(), img.gptNote, note)
 }
 
 // containers is where an APFS superblock ('NXSB' 32 bytes in) may start: 0 for a bare
