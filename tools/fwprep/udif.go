@@ -78,7 +78,6 @@ func openUDIF(src io.ReaderAt, size int64) ([]*udifReader, error) {
 	dataOff := int64(binary.BigEndian.Uint64(trailer[24:]))
 	xmlOff := int64(binary.BigEndian.Uint64(trailer[216:]))
 	xmlLen := int64(binary.BigEndian.Uint64(trailer[224:]))
-	sectors := int64(binary.BigEndian.Uint64(trailer[492:]))
 	if xmlLen <= 0 || xmlLen > 64<<20 || xmlOff <= 0 || xmlOff+xmlLen > size {
 		return nil, fmt.Errorf("UDIF without a usable plist (%d at %d)", xmlLen, xmlOff)
 	}
@@ -92,7 +91,7 @@ func openUDIF(src io.ReaderAt, size int64) ([]*udifReader, error) {
 	}
 	var parts []*udifReader
 	for _, b := range blkx {
-		r := &udifReader{src: src, size: sectors * 512, cache: map[int][]byte{}}
+		r := &udifReader{src: src, cache: map[int][]byte{}}
 		if err := r.addBlkx(b, dataOff); err != nil {
 			return nil, err
 		}
@@ -100,9 +99,8 @@ func openUDIF(src io.ReaderAt, size int64) ([]*udifReader, error) {
 			continue
 		}
 		sort.Slice(r.chunks, func(i, j int) bool { return r.chunks[i].out < r.chunks[j].out })
-		if last := r.chunks[len(r.chunks)-1]; last.out+last.outLen > r.size {
-			r.size = last.out + last.outLen
-		}
+		last := r.chunks[len(r.chunks)-1]
+		r.size = last.out + last.outLen
 		parts = append(parts, r)
 	}
 	if len(parts) == 0 {
