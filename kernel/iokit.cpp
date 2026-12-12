@@ -2343,6 +2343,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       } else if (cls == "IOMobileFramebufferShim") {
         // The panel (iPhone14,7's is 1170 x 2532 at 460 ppi). Everything else answers
         // success with zeros.
+        if (log_on(Log::kMissing)) {
+          // What each call asks, to learn the arguments of the selectors that are not here
+          // (a diagnostic; one line a call).
+          char line[320];
+          int n = snprintf(line, sizeof line, "  framebuffer call selector %u, inband %zu, %zu scalars:",
+                          selector, inband.size(), scalars.size());
+          for (size_t k = 0; k < scalars.size() && k < 10 && n < 280; ++k)
+            n += snprintf(line + n, sizeof line - n, " %#llx", (unsigned long long)scalars[k]);
+          logf("%s", line);
+        }
         if (selector == 8 && scalar_out >= 2) {  // GetDisplaySize
           oscal[0] = kPanelWidth;
           oscal[1] = kPanelHeight;
@@ -2365,6 +2375,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           oscal[0] = ++swap_id;
         } else if (selector == 5 && inband.size() >= 0xac) {  // SwapEnd(swap state)
           if (log_on(Log::kMissing)) {
+            // The whole state, every word: the layout iOS 16 sends is not the one iOS 27
+            // sends (its surface ids are not at 0x98), and this is what says where they are.
+            for (size_t o = 0; o < inband.size(); o += 32) {
+              char line[32 * 3 + 16];
+              int n = snprintf(line, sizeof line, "  SwapEnd %03zx:", o);
+              for (size_t k = o; k < inband.size() && k < o + 32; ++k)
+                n += snprintf(line + n, sizeof line - n, " %02x", inband[k]);
+              logf("%s", line);
+            }
             // The whole state, as non-zero 32-bit words (to learn its layout).
             char line[1024];
             int n = 0;

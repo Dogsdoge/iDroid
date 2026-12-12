@@ -139,7 +139,9 @@ jobs:
           mkdir -p shots
           python3 tools/panel_shots.py shots 620 --every 20 --max 32 > panel-shots.log 2>&1 &
           shots=$!
-          timeout 600 build/android/ikernel --root "$R" --panel-port 27042 --log trap,missing /sbin/launchd > boot-launchd.log 2>&1
+          timeout 600 build/android/ikernel --root "$R" --panel-port 27042 \
+            --guest-env OS_ACTIVITY_DT_MODE=1 --only SpringBoard,backboardd,launchd \
+            --log trap,missing,frames /sbin/launchd > boot-launchd.log 2>&1
           code=$?
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then
