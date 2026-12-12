@@ -2349,10 +2349,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         if (log_on(Log::kMissing)) {
           // What each call asks, to learn the arguments of the selectors that are not here
           // (a diagnostic; one line a call).
-          char line[320];
-          int n = snprintf(line, sizeof line, "  framebuffer call selector %u, inband %zu, %zu scalars:",
-                          selector, inband.size(), scalars.size());
-          for (size_t k = 0; k < scalars.size() && k < 10 && n < 280; ++k)
+          char line[420];
+          int n = snprintf(line, sizeof line,
+                          "  framebuffer call selector %u, inband %zu, %zu scalars, out %u scalars/%u bytes/%llu ool:",
+                          selector, inband.size(), scalars.size(), scalar_out, inband_out,
+                          (unsigned long long)ool_out);
+          for (size_t k = 0; k < scalars.size() && k < 10 && n < 380; ++k)
             n += snprintf(line + n, sizeof line - n, " %#llx", (unsigned long long)scalars[k]);
           logf("%s", line);
         }
