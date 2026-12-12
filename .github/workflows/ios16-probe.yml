@@ -102,6 +102,13 @@ jobs:
           set +e
           D="$IDROID_LOCAL_DIR/root/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
           python3 tools/cache_probe.py "$D" | head -20
+      - name: Disk (the root came from the cache)
+        if: steps.root.outputs.cache-hit == 'true'
+        run: |
+          set +e
+          time build/host/fwprep data -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" 2>&1 | tail -8
+          ls -l "$IDROID_LOCAL_DIR/disks" 2>/dev/null
+          exit 0
       - name: Boot
         run: |
           set +e
@@ -117,7 +124,7 @@ jobs:
           grep -v '^\[.*\] ' boot-df.log | tail -8
           grep 'guest fault' boot-df.log | tail -2
           echo "launchd start $(date +%T)"
-          timeout 45 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /sbin/launchd > boot-launchd.log 2>&1
+          timeout 75 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /sbin/launchd > boot-launchd.log 2>&1
           code=$?
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then
