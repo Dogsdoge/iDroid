@@ -23,19 +23,39 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The build is four minutes of cargo on a cold tree and seconds on a warm one; the
+      # toolchain and the two workspaces' target dirs are what a rerun needs.
+      - name: Cache toolchain and targets
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ env.ANDROID_HOME }}/ndk
+            work/src/reims-vgpu/target
+            work/src/metal2vulkan/target
+          key: gpu-host-${{ hashFiles('gpu/**', '.github/workflows/gpu-host.yml') }}
+          restore-keys: |
+            gpu-host-
+
       - name: Toolchain (NDK 29, rustup)
         run: |
           set -e
           sudo apt-get update -q
           sudo apt-get install -y -q clang lld git curl unzip
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
-          unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
-          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$NDK_VERSION"
+          if [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+            mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$NDK_VERSION"
+          fi
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          fi
           . "$HOME/.cargo/env"
           rustup toolchain install nightly-2026-11-03 --profile minimal
           rustup target add aarch64-linux-android --toolchain nightly-2026-11-03
