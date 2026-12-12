@@ -107,6 +107,11 @@ jobs:
           du -sh "$IDROID_LOCAL_DIR/root" 2>/dev/null
           df -h "$IDROID_LOCAL_DIR"
           exit 0
+      - name: Cache header
+        run: |
+          set +e
+          D="$IDROID_LOCAL_DIR/root/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
+          python3 tools/cache_probe.py "$D" | head -30
       - name: Boot
         run: |
           set +e
