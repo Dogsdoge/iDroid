@@ -1312,7 +1312,11 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
       if (id) {
         Port& p = g->ports[id];
         Msg* m = p.head;
-        uint32_t need = msg_size(m) + trailer_size(options);
+        // A trailer is only written when the receiver asks for one (XNU's
+        // ipc_kmsg_add_trailer returns early otherwise), so it is not part of what must
+        // fit: launchd_cache_loader passes a buffer the exact size of the reply.
+        const bool wants_trailer = (options & 0xf000000ull) != 0;
+        uint32_t need = msg_size(m) + (wants_trailer ? trailer_size(options) : 0);
         if (need > cap) {
           ILOG(kMissing, "receive too large: need %u cap %u size %u trailer %u bits %#x ndesc %u body %u from %d",
                need, cap, msg_size(m), trailer_size(options), m->bits, m->ndesc, m->body_len, m->sender_pid);
