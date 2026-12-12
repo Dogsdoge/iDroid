@@ -94,11 +94,17 @@ jobs:
           [ "$fail" = 0 ] || { echo "compile failures above"; exit 1; }
           B="$OUT/reims-graphics.bundle"
           rm -rf "$B"; mkdir -p "$B"
-          # No -framework here: the bundle is loaded into a process that has them, and every
-          # symbol it imports is resolved there (-undefined dynamic_lookup). Linking with the
-          # SDK's .tbd stubs is not needed, and ld64.lld cannot read this SDK's TAPI files.
+          # The one framework the bundle must name: its device class subclasses IOGPU's
+          # IOGPUMetalDevice, which dyld finds only if IOGPU is loaded with it. The compat
+          # stub is TAPI v4 written for arm64e only, so this target gets its own copy.
+          mkdir -p "$COMPAT-arm64/IOGPU.framework"
+          sed 's/arm64e-ios/arm64-ios, arm64e-ios/g' "$COMPAT/IOGPU.framework/IOGPU.tbd" \
+            > "$COMPAT-arm64/IOGPU.framework/IOGPU.tbd"
+          # Everything else is left undefined: the process the bundle loads into has the
+          # frameworks, and ld64.lld cannot read this SDK's TAPI files anyway.
           clang++-20 $TARGET -isysroot "$SDK" -fuse-ld=lld -nostdlib -nodefaultlibs \
-            -bundle -undefined dynamic_lookup "$OBJ"/*.o -o "$B/reims-graphics"
+            -Wl,-platform_version,ios,16.0,16.0 -bundle -undefined dynamic_lookup \
+            -F "$COMPAT-arm64" -framework IOGPU "$OBJ"/*.o -o "$B/reims-graphics"
           WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
           sed -e 's/MacOSX/iPhoneOS/' -e 's|<string>26.0</string>|<string>16.0</string>|' \
             "$SRC/Info.plist" > "$B/Info.plist"
