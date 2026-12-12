@@ -28,15 +28,19 @@ jobs:
           clang --version | head -2
           ld64.lld --version | head -2 || true
 
-      - name: iOS SDK (theos, iPhoneOS16.5)
+      # The source is written against a recent Metal (MTLTensor, mesh pipelines' archives):
+      # the iOS 16 SDK cannot compile it. The newest SDK compiles it, and the target's
+      # minimum of 16.0 leaves every newer import weak (the bundle links with
+      # -undefined dynamic_lookup), so Apple's Metal on iOS 16 resolves what it has.
+      - name: iOS SDK (xybp888, iPhoneOS27.2)
         run: |
           set -e
-          git clone -q --filter=blob:none --sparse https://github.com/theos/sdks sdks
+          git clone -q --filter=blob:none --sparse https://github.com/xybp888/iOS-SDKs sdks
           cd sdks
-          git sparse-checkout set iPhoneOS16.5.sdk
-          du -sh iPhoneOS16.5.sdk
-          ls iPhoneOS16.5.sdk | head
-          echo "SDK=$PWD/iPhoneOS16.5.sdk" >> "$GITHUB_ENV"
+          git sparse-checkout set iPhoneOS27.2.sdk
+          du -sh iPhoneOS27.2.sdk
+          ls iPhoneOS27.2.sdk | head -5
+          echo "SDK=$PWD/iPhoneOS27.2.sdk" >> "$GITHUB_ENV"
 
       - name: reims-vgpu at the pinned commit, prepared, with the patches
         run: |
@@ -77,7 +81,9 @@ jobs:
           rm -rf "$B"; mkdir -p "$B"
           clang++ $TARGET -isysroot "$SDK" -fuse-ld=lld -fobjc-arc -bundle -undefined dynamic_lookup -framework Metal -framework Foundation -framework IOKit -framework IOSurface -F "$COMPAT" -framework IOGPU "$OBJ"/*.o -o "$B/reims-graphics"
           WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
-          sed -e 's/MacOSX/iPhoneOS/' "$SRC/Info.plist" > "$B/Info.plist"
+          sed -e 's/MacOSX/iPhoneOS/' -e 's|<string>26.0</string>|<string>16.0</string>|' \
+            "$SRC/Info.plist" > "$B/Info.plist"
+          grep -A1 LSMinimumSystemVersion "$B/Info.plist" || true
           : > "$B/wire-version-$WIRE"
           ls -l "$B"
           python3 tools/macho_summary.py "$B/reims-graphics"
