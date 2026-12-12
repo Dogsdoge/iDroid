@@ -14,11 +14,13 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 #include <vector>
 
 #include "gpu.h"
+#include "identity.h"
 #include "ipc.h"
 #include "log.h"
 #include "path.h"
@@ -440,14 +442,30 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
     case 4:  // lookup(id) -> lock result
       if (in.empty()) return kIOReturnBadArgument;
       return lookup(static_cast<uint32_t>(in[0]), struct_out);
-    case 13: {  // limits: offset/row alignment masks, max bytes per row, width, height; version 1 at 0x22
-      struct_out.assign(40, 0);
+    case 13: {  // the kernel's limits and its version
+      // iOS 27's struct is 40 bytes: offset and row alignment masks, the largest bytes per
+      // row, the largest width and height (u64 each), and a version 1 at 0x22. iOS 16's is
+      // 24 bytes: the same masks and largest bytes per row, then width and height as u16
+      // (the framework copies the 16 bytes at 0 to 0xf and the word at 0x10), and the
+      // version 1 at 0x16, which IOSurface.framework reads with ldrh and, where it is
+      // anything else, says "IOSurface.framework versus IOSurface.kext version mismatch"
+      // and makes no surfaces at all.
+      const bool narrow = atoi(identity::get().os_version) < 17;
+      struct_out.assign(narrow ? 24 : 40, 0);
       uint32_t align_masks[2] = {63, 63};  // 64-byte alignment for plane offsets and row strides (matches layout())
       memcpy(struct_out.data(), align_masks, sizeof align_masks);
-      uint64_t v[3] = {16384ull * 16, 16384, 16384};
-      memcpy(struct_out.data() + 8, v, sizeof v);
       uint16_t one = 1;
-      memcpy(struct_out.data() + 0x22, &one, 2);
+      if (narrow) {
+        uint64_t max_bytes_per_row = 16384ull * 16;
+        memcpy(struct_out.data() + 8, &max_bytes_per_row, 8);
+        uint16_t side[2] = {16384, 16384};
+        memcpy(struct_out.data() + 0x10, side, sizeof side);
+        memcpy(struct_out.data() + 0x16, &one, 2);
+      } else {
+        uint64_t v[3] = {16384ull * 16, 16384, 16384};
+        memcpy(struct_out.data() + 8, v, sizeof v);
+        memcpy(struct_out.data() + 0x22, &one, 2);
+      }
       return 0;
     }
     case 34: {  // lookup from a mach port(name) -> lock result
