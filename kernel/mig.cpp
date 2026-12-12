@@ -364,8 +364,6 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     case gen::MIG_task_set_special_port_from_user: {
       // (which, special_port: port descriptor, COPY_SEND)
       uint32_t name = rq.nports ? rq.ports[0] : 0;
-      ILOG(kMissing, "set_special_port: size %u nports %u name %#x which %d", rq.size, rq.nports, name,
-           arg<int32_t>(rq, 0));
       ILOG(kLoad, "task_set_special_port task %llu which %d name %#x", (unsigned long long)rq.kobj_data,
            arg<int32_t>(rq, 0), name);
       n = r.simple(ipc::special_port_set(static_cast<int>(rq.kobj_data), arg<int32_t>(rq, 0), name));
@@ -440,8 +438,6 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       // _kernelrpc_mach_ports_lookup3, which answers with three port descriptors.
       uint32_t names[3] = {0, 0, 0};
       for (int k = 0; k < 3; ++k) ipc::registered_get(static_cast<int>(rq.kobj_data), k, &names[k]);
-      ILOG(kMissing, "mach_ports_lookup task %llu -> %#x %#x %#x", (unsigned long long)rq.kobj_data, names[0],
-           names[1], names[2]);
       if (atoi(identity::get().os_version) < 17) {
         // The array's names must live in the caller's memory; its message is a header with
         // no body, so the tail of the buffer it sent from is free until the reply lands.
@@ -488,8 +484,6 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       n = r.simple(KERN_SUCCESS);
       return 0;
     case gen::MIG_mach_ports_register:  // _kernelrpc_mach_ports_register3: three ports
-      ILOG(kMissing, "mach_ports_register task %llu nports %u: %#x %#x %#x", (unsigned long long)rq.kobj_data,
-           rq.nports, rq.ports[0], rq.ports[1], rq.ports[2]);
       for (uint32_t k = 0; k < 3 && k < rq.nports; ++k)
         ipc::registered_set(static_cast<int>(rq.kobj_data), static_cast<int>(k), rq.ports[k]);
       n = r.simple(KERN_SUCCESS);

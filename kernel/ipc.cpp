@@ -1561,7 +1561,6 @@ int task_create_for_spawn(int32_t pid, int parent) {
   IpcHold h;
   int t = new_task(pid);
   if (t < 0) return -1;
-  ILOG(kMissing, "spawn task %d from %d: bootstrap id %u", t, parent, g->tasks[parent].special[4]);
   // Special and registered ports are inherited: each copy holds a send right.
   for (int i = 0; i < 3; ++i) {
     uint32_t id = g->tasks[parent].registered[i];
