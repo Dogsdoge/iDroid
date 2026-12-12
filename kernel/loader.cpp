@@ -867,7 +867,13 @@ uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const c
            (unsigned long long)g_cache.ino);
   snprintf(apple[napple++], 160, "executable_cdhash=%040llx", 0ull);
   snprintf(apple[napple++], 160, "executable_boothash=%040llx", 0ull);
-  snprintf(apple[napple++], 160, "arm64e_abi=os");
+  // dyld reads this as "this process is arm64e": on an arm64 root (iOS 16 on an A11) its
+  // pointer formats would be wrong, so only say it for an arm64e executable.
+  {
+    uint32_t subtype = 0;
+    memcpy(&subtype, reinterpret_cast<const void*>(exe.mh + 8), sizeof subtype);
+    if (subtype == 2) snprintf(apple[napple++], 160, "arm64e_abi=os");
+  }
   snprintf(apple[napple++], 160, "th_port=0x%x", main_thread_port);
   snprintf(apple[napple++], 160, "stack_guard=0x%llx", (unsigned long long)(rnd[1] & ~0xFFull));
   snprintf(apple[napple++], 160, "malloc_entropy=0x%llx,0x%llx", (unsigned long long)rnd[2],
