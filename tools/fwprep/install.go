@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/blacktop/go-plist"
 )
@@ -187,7 +188,12 @@ func install(args []string) error {
 	return nil
 }
 
-func step(name string) { fmt.Println("step", name) }
+var started = time.Now()
+
+// step says what the install is doing and how long it has taken so far: the extraction is
+// quick, and the preparation and the data volume are what a run waits on.
+func step(name string) { fmt.Printf("step %s +%.1fs
+", name, time.Since(started).Seconds()) }
 
 func progressBytes(files, bytes int64) { fmt.Printf("progress %d %d\n", bytes, files) }
 
