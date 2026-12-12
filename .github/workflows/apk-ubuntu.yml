@@ -139,6 +139,10 @@ jobs:
           mkdir -p build
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 -d > build/debug.keystore
+          elif [ -f gpu/test-debug.keystore ]; then
+            # The same key every build, so a new package installs over the last and the
+            # firmware and root it prepared stay. A test key, in the tree on purpose.
+            cp gpu/test-debug.keystore build/debug.keystore
           else
             keytool -genkeypair -keystore build/debug.keystore -storepass android -keypass android \
               -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid rmx3562 debug"
