@@ -429,6 +429,8 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       // _kernelrpc_mach_ports_lookup3, which answers with three port descriptors.
       uint32_t names[3] = {0, 0, 0};
       for (int k = 0; k < 3; ++k) ipc::registered_get(static_cast<int>(rq.kobj_data), k, &names[k]);
+      ILOG(kMissing, "mach_ports_lookup task %llu -> %#x %#x %#x", (unsigned long long)rq.kobj_data, names[0],
+           names[1], names[2]);
       if (atoi(identity::get().os_version) < 17) {
         // The array's names must live in the caller's memory; its message is a header with
         // no body, so the tail of the buffer it sent from is free until the reply lands.
