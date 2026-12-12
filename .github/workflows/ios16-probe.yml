@@ -141,8 +141,14 @@ jobs:
         run: |
           set +e
           T="${{ github.token }}"
+          run=$(curl -s -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ios16-bundle.yml/runs?status=success&per_page=1" |
+            python3 -c "import json,sys
+          runs=json.load(sys.stdin).get('workflow_runs',[])
+          print(runs[0]['id'] if runs else '')")
+          [ -n "$run" ] || { echo "no successful bundle run"; exit 0; }
           id=$(curl -s -H "Authorization: Bearer $T" \
-            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts?per_page=100" |
+            "https://api.github.com/repos/${{ github.repository }}/actions/runs/$run/artifacts" |
             python3 -c "import json,sys
           arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='ios16-bundle' and not a['expired']]
           print(arts[0]['id'] if arts else '')")
