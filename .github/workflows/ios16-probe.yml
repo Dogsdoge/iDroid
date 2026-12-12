@@ -109,6 +109,16 @@ jobs:
           time build/host/fwprep data -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" 2>&1 | tail -8
           ls -l "$IDROID_LOCAL_DIR/disks" 2>/dev/null
           exit 0
+      - name: Guest binaries (for offline analysis)
+        run: |
+          set +e
+          R="$IDROID_LOCAL_DIR/root"
+          mkdir -p guest-bin
+          cp "$R/usr/libexec/launchd_cache_loader" guest-bin/ 2>/dev/null
+          cp "$R/sbin/launchd" guest-bin/ 2>/dev/null
+          cp "$R/usr/lib/liblaunch.dylib" guest-bin/ 2>/dev/null
+          ls -l guest-bin
+          exit 0
       - name: Boot
         run: |
           set +e
@@ -142,4 +152,5 @@ jobs:
             boot-df.log
             boot-launchd.log
             install.log
+            guest-bin
           if-no-files-found: warn
