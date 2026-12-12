@@ -86,7 +86,7 @@ jobs:
           . "$HOME/.cargo/env"
           # The cache holds the two target dirs under $HOME: restoring them into the clones'
           # paths would leave the clones with nowhere to go. Linked, they are the build's own.
-          mkdir -p "$HOME/.cache/gpu-host"
+          mkdir -p "$HOME/.cache/gpu-host/rvg-target" "$HOME/.cache/gpu-host/m2v-target"
           rm -rf work/src/reims-vgpu/target work/src/metal2vulkan/target
           ln -sfn "$HOME/.cache/gpu-host/rvg-target" work/src/reims-vgpu/target
           ln -sfn "$HOME/.cache/gpu-host/m2v-target" work/src/metal2vulkan/target
