@@ -17,6 +17,8 @@ struct SharedCache {
   uint64_t dynamic_offset = 0, dynamic_size = 0;
 };
 extern SharedCache g_cache;
+// Names the image that holds a guest address, and the offset into it (for a fault report).
+const char* cache_image_at(uint64_t pc, uint64_t* offset);
 
 // (device, inode) -> guest path for the files the kernel opened itself (fsgetpath).
 void register_file(uint64_t dev, uint64_t ino, const char* guest_path);
