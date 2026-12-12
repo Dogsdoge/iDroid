@@ -16,6 +16,9 @@ on:
       dump_times:
         description: Seconds at which to dump SpringBoard and backboardd
         default: "90 180 300"
+      gpu_record:
+        description: A gpu/record/*.igdv to answer Metal from, with no host (empty: no GPU)
+        default: ""
 
 concurrency:
   group: ios16-probe
@@ -23,6 +26,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # How long the boot may run (a watchdog stops it sooner, see Boot); a probe that needs the
@@ -36,6 +40,7 @@ env:
   # What ends a boot before its window: a guest fault, or the marker of a wall being looked
   # for. Nothing matches and the boot runs the whole BOOT_SECONDS.
   WATCH_PATTERN: ${{ github.event.inputs.watch_pattern || 'guest fault' }}
+  GPU_RECORD: ${{ github.event.inputs.gpu_record || '' }}
   NDK_VERSION: 29.0.14206865
   IPSW_URL: https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw
 
@@ -130,6 +135,29 @@ jobs:
           time build/host/fwprep data -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" 2>&1 | tail -8
           ls -l "$IDROID_LOCAL_DIR/disks" 2>/dev/null
           exit 0
+      # The arm64 Metal bundle the iOS 16 branch needs (arm64e cannot load there). It is the
+      # newest ios16-bundle artifact; skipped when there is none.
+      - name: Guest Metal bundle (arm64, iOS 16)
+        run: |
+          set +e
+          T="${{ github.token }}"
+          id=$(curl -s -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts?per_page=100" |
+            python3 -c "import json,sys
+          arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='ios16-bundle' and not a['expired']]
+          print(arts[0]['id'] if arts else '')")
+          [ -n "$id" ] || { echo "no ios16-bundle artifact"; exit 0; }
+          url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip")
+          curl -sL -o bundle.zip "$url"
+          unzip -q -o bundle.zip -d bundle
+          R="$IDROID_LOCAL_DIR/root"
+          mkdir -p "$R/System/Library/Extensions"
+          rm -rf "$R/System/Library/Extensions/reims-graphics.bundle"
+          cp -a bundle/reims-graphics.bundle "$R/System/Library/Extensions/"
+          ls -l "$R/System/Library/Extensions/reims-graphics.bundle"
+          exit 0
+
       - name: Guest binaries (for offline analysis)
         run: |
           set +e
@@ -160,7 +188,9 @@ jobs:
           mkdir -p shots
           python3 tools/panel_shots.py shots "$BOOT_SECONDS" --every 20 --max 32 > panel-shots.log 2>&1 &
           shots=$!
-          timeout "$BOOT_SECONDS" build/android/ikernel --root "$R" --panel-port 27042 \
+          GPU_ARGS=""
+          [ -n "$GPU_RECORD" ] && GPU_ARGS="--gpu-record $GPU_RECORD"
+          timeout "$BOOT_SECONDS" build/android/ikernel --root "$R" --panel-port 27042 $GPU_ARGS \
             --guest-env OS_ACTIVITY_DT_MODE=1 --only SpringBoard,backboardd,launchd \
             --log trap,missing,frames /sbin/launchd > boot-launchd.log 2>&1 &
           boot=$!
