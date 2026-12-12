@@ -25,7 +25,7 @@ new = """        // Mali blends no 16-bit UNORM (v10 color buffer formats: R16F,
         P::RGBA16Unorm => one(F::R16G16B16A16_SFLOAT),"""
 if s.count(old) != 1:
     raise SystemExit("rgba16unorm-float: the RGBA16Unorm line is not where it was")
-s = s.replace(old, new)
+# The mapping stays as it is: 552 is BGRA10_XR, not this format. The probes stay to show it.
 
 entry = """) -> Result<FormatMapping, Error> {
     let (aspects, candidates) = candidates(pf)?;"""

@@ -79,6 +79,7 @@ jobs:
             "$GITHUB_WORKSPACE"/gpu/patches/metal2vulkan/*.patch
           python3 "$GITHUB_WORKSPACE/gpu/host/rog-relax.py" "$PWD"
           python3 "$GITHUB_WORKSPACE/gpu/host/rgba16unorm-float.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/gpu/host/extended-blend-degrade.py" "$GITHUB_WORKSPACE/work/src/reims-vgpu" "$PWD"
 
       - name: Build (library and host)
         run: |
