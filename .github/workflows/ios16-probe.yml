@@ -72,7 +72,7 @@ jobs:
         id: fw
         uses: actions/cache/restore@v4
         with:
-          path: $IDROID_LOCAL_DIR/firmware
+          path: work/local/firmware
           key: fw-iphone10_3-16.7.16-20H392
       - name: IPSW (download on a miss)
         if: steps.fw.outputs.cache-hit != 'true'
@@ -92,7 +92,7 @@ jobs:
         if: steps.fw.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: $IDROID_LOCAL_DIR/firmware
+          path: work/local/firmware
           key: fw-iphone10_3-16.7.16-20H392
       - name: Install the firmware
         run: |
