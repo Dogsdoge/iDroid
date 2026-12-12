@@ -66,6 +66,11 @@ jobs:
           . "$HOME/.cargo/env"
           scripts/build-gpu.sh lib host
           ls -l build/gpu/dist/lib build/gpu/dist/bin build/gpu/host/bin build/gpu/host/lib
+          # The format change has to be in the library this build ships, or the translation is
+          # not the one gpu/host/rgba16unorm-float.py describes.
+          n=$(strings build/gpu/dist/lib/libreims_vgpu.so | grep -c 'rgba16unorm-float-v1' || true)
+          echo "rgba16unorm-float marker in the library: $n"
+          test "$n" -ge 1
 
       - uses: actions/upload-artifact@v7
         if: always()
