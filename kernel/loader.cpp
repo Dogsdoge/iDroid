@@ -82,6 +82,31 @@ const char* cache_guest_path() {
   return p;
 }
 
+char g_wr_files[kMaxWrFiles][path::kMax];
+int g_nwr_files = 0;
+WrMap g_wr_maps[kMaxWrMaps];
+int g_nwr_maps = 0;
+vm::Range g_ro_ranges[kMaxRoRanges];
+int g_nro_ranges = 0;
+bool g_cache_ready = false;
+bool g_cache_overflow = false;
+
+template <typename T>
+T rd(const uint8_t* p) {
+  T v;
+  memcpy(&v, p, sizeof v);
+  return v;
+}
+
+bool is_cache_file(const char* name) {
+  const size_t n = strlen(g_cache_name);
+  if (strncmp(name, g_cache_name, n) != 0) return false;
+  const char* dot = strrchr(name, '.');
+  if (!dot) return true;
+  return strcmp(dot, ".atlas") != 0 && strcmp(dot, ".symbols") != 0 &&
+         strcmp(dot, ".map") != 0 && strcmp(dot, ".json") != 0;
+}
+
 int to_host_prot(uint32_t p) {
   int r = 0;
   if (p & 1) r |= PROT_READ;
