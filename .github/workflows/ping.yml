@@ -1,0 +1,11 @@
+name: ping
+on:
+  push:
+    branches: [ios16-probe]
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo ping
