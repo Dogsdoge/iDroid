@@ -477,6 +477,8 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       n = r.simple(KERN_SUCCESS);
       return 0;
     case gen::MIG_mach_ports_register:  // _kernelrpc_mach_ports_register3: three ports
+      ILOG(kMissing, "mach_ports_register task %llu nports %u: %#x %#x %#x", (unsigned long long)rq.kobj_data,
+           rq.nports, rq.ports[0], rq.ports[1], rq.ports[2]);
       for (uint32_t k = 0; k < 3 && k < rq.nports; ++k)
         ipc::registered_set(static_cast<int>(rq.kobj_data), static_cast<int>(k), rq.ports[k]);
       n = r.simple(KERN_SUCCESS);
