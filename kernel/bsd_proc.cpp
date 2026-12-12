@@ -8,6 +8,7 @@
 #include <ctime>
 
 #include "darwin.h"
+#include "loader.h"
 #include "log.h"
 #include "trap.h"
 #include "proc.h"
@@ -159,10 +160,12 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       memset(reinterpret_cast<void*>(buf), 0, kSizes[flavor]);
       return Sys::ok();
     }
-    case 5:   // SETCONTROL
-    case 8:   // DIRTYCONTROL
-    case 0xf: // SET_DYLD_IMAGES
+    case 5:  // SETCONTROL
+    case 8:  // DIRTYCONTROL
     case 0xe: // UDATA_INFO
+      return Sys::ok();
+    case 0xf:  // SET_DYLD_IMAGES: the address of dyld's new dyld_all_image_infos
+      loader::set_all_image_info(buf, cap);
       return Sys::ok();
     default:
       ILOG(kMissing, "proc_info call %d flavor %d", call, flavor);

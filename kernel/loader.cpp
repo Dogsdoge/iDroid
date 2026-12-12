@@ -727,6 +727,37 @@ void rewrite_tpidrro(uint64_t addr, uint64_t len) {
   }
 }
 
+// dyld's dyld_all_image_infos. XNU records the dylinker's __DATA,__all_image_info section
+// at exec (mach_loader.c note_all_image_info_section) and TASK_DYLD_INFO answers with it;
+// dyld's own proc_info(SET_DYLD_IMAGES) then moves it to the copy inside the shared cache.
+// task_set_dyld_info() semantics: a non-zero value may be replaced by another non-zero
+// value exactly once, later updates are refused.
+static uint64_t g_all_image_addr = 0;
+static uint64_t g_all_image_size = 0;
+static bool g_all_image_final = false;
+
+void reset_all_image_info() {
+  g_all_image_addr = 0;
+  g_all_image_size = 0;
+  g_all_image_final = false;
+}
+
+bool all_image_info(uint64_t* addr, uint64_t* size) {
+  if (!g_all_image_addr) return false;
+  if (addr) *addr = g_all_image_addr;
+  if (size) *size = g_all_image_size;
+  return true;
+}
+
+void set_all_image_info(uint64_t addr, uint64_t size) {
+  if (g_all_image_final) return;
+  const bool input_nonzero = addr || size;
+  const bool current_nonzero = g_all_image_addr || g_all_image_size;
+  g_all_image_addr = addr;
+  g_all_image_size = size;
+  if (input_nonzero && current_nonzero) g_all_image_final = true;
+}
+
 static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   char host[path::kMax];
   if (int e = path::resolve(guest_path, true, host)) return e;
@@ -773,6 +804,19 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
       uint64_t vmaddr = rd<uint64_t>(c + 24) + slide, vmsize = rd<uint64_t>(c + 32);
       uint64_t fileoff = rd<uint64_t>(c + 40), filesize = rd<uint64_t>(c + 48);
       uint32_t initprot = rd<uint32_t>(c + 60);
+      if (!strcmp(name, "__DATA") || !strcmp(name, "__DATA_DIRTY")) {
+        // Where dyld keeps its dyld_all_image_infos (section_64: name, segname, addr, size).
+        const uint32_t nsects = rd<uint32_t>(c + 64);
+        for (uint32_t s = 0; s < nsects; ++s) {
+          const uint8_t* sect = c + 72 + s * 80;
+          if (!strncmp(reinterpret_cast<const char*>(sect), "__all_image_info", 16)) {
+            g_all_image_addr = rd<uint64_t>(sect + 32) + slide;
+            g_all_image_size = rd<uint64_t>(sect + 40);
+            ILOG(kLoad, "all_image_info %#llx+%#llx", (unsigned long long)g_all_image_addr,
+                 (unsigned long long)g_all_image_size);
+          }
+        }
+      }
       if (vmsize && vmaddr >= vm::kGuestLo) {
         if (!vm::range_in_guest(vmaddr, vmsize)) { close(fd); return 8; }
         uint64_t mapped = 0;

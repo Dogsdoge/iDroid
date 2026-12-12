@@ -43,6 +43,12 @@ struct Image {
 };
 // Maps /usr/lib/dyld (MH_DYLINKER) at a slide. Returns 0 or a Darwin errno.
 int map_dylinker(const char* guest_path, Image* out);
+// dyld's dyld_all_image_infos: the address and size of the dylinker's
+// __DATA,__all_image_info section, which XNU records at exec and TASK_DYLD_INFO answers
+// with. dyld replaces it once (proc_info SET_DYLD_IMAGES) when it moves into the cache.
+void reset_all_image_info();
+bool all_image_info(uint64_t* addr, uint64_t* size);
+void set_all_image_info(uint64_t addr, uint64_t size);
 // Rewrites `mrs xN, tpidrro_el0` to `mov xN, x18` in a writable code range.
 void rewrite_tpidrro(uint64_t addr, uint64_t len);
 // Maps a thin arm64/arm64e MH_EXECUTE. Returns 0 or a Darwin errno.

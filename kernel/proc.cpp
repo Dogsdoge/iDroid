@@ -278,6 +278,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   gpu::reset();
   loader::reset_and_map_shared_cache(loader::shared_cache_dir());
   commpage::install();
+  loader::reset_all_image_info();  // a new task: one exec's worth of dyld_all_image_infos
   loader::Image exe;
   if (int e = loader::map_executable(path_buf, &exe)) {
     logf("ikernel: cannot load %s: errno %d", path_buf, e);
