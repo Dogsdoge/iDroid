@@ -560,6 +560,13 @@ void dump_guest_threads(siginfo_t* si, ucontext_t* uc) {
          g_exe_path, proc::self_pid(), g == uc ? "running" : "in a call", (unsigned long long)m.pc,
          (unsigned long long)m.regs[30], (long long)m.regs[16], (unsigned long long)m.regs[0],
          (unsigned long long)m.regs[1], (unsigned long long)m.regs[2]);
+    // The image the address is in, when it is one of the shared cache's: the dump says where
+    // a thread is without the cache having to be read offline.
+    uint64_t off = 0;
+    if (const char* img = loader::cache_image_at(m.pc, &off))
+      logf("  pc is %s + %#llx", img, (unsigned long long)off);
+    if (const char* img = loader::cache_image_at(m.regs[30], &off))
+      logf("  lr is %s + %#llx", img, (unsigned long long)off);
     log_guest_frames(m.regs[29]);
   }
   errno = saved;
