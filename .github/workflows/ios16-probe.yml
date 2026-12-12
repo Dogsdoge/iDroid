@@ -97,10 +97,11 @@ jobs:
       - name: Install the firmware
         run: |
           set +e
+          echo "install start $(date +%T)"
           build/host/fwprep install -device iPhone10,3 \
             -firmware "$IDROID_LOCAL_DIR/firmware" \
             -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1
-          echo "install exit $?"
+          echo "install done $(date +%T)"
           grep -v '^progress ' install.log | grep 'cache ' | head -20
           grep -v '^progress ' install.log | head -20
           grep -v '^progress ' install.log | tail -20
@@ -116,13 +117,11 @@ jobs:
         run: |
           set +e
           R="$IDROID_LOCAL_DIR/root"
-          for prog in /bin/df /bin/ps /sbin/launchd; do
-            echo "=== $prog ==="
-            timeout 90 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing "$prog" > "boot$(echo "$prog" | tr / _).log" 2>&1
-            echo "exit $?"
-            grep -v '^\[.*\] ' "boot$(echo "$prog" | tr / _).log" | tail -20
-            grep 'guest fault' "boot$(echo "$prog" | tr / _).log" | tail -3
-          done
+          echo "df start $(date +%T)"
+          timeout 30 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /bin/df > boot-df.log 2>&1
+          echo "df exit $? at $(date +%T)"
+          grep -v '^\[.*\] ' boot-df.log | tail -12
+          grep 'guest fault' boot-df.log | tail -2
           exit 0
       - uses: actions/upload-artifact@v7
         if: always()
