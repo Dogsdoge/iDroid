@@ -327,10 +327,16 @@ ThreadHost* current_thread() {
 }
 
 void log_guest_frames(uint64_t fp) {
-  // Frame-pointer walk through guest frames.
+  // Frame-pointer walk through guest frames, each return address with the shared cache
+  // image it falls in (when it does).
   for (int i = 0; i < 32 && vm::in_guest(fp) && (fp & 7) == 0; ++i) {
     uint64_t next = reinterpret_cast<uint64_t*>(fp)[0], ret = reinterpret_cast<uint64_t*>(fp)[1];
-    logf("  frame %2d %#llx", i, (unsigned long long)(ret & 0x0000007FFFFFFFFFull));
+    uint64_t off = 0;
+    if (const char* img = loader::cache_image_at(ret, &off))
+      logf("  frame %2d %#llx (%s + %#llx)", i, (unsigned long long)(ret & 0x0000007FFFFFFFFFull),
+           img, (unsigned long long)off);
+    else
+      logf("  frame %2d %#llx", i, (unsigned long long)(ret & 0x0000007FFFFFFFFFull));
     if (next <= fp) break;
     fp = next;
   }
