@@ -32,9 +32,8 @@ jobs:
             ~/.rustup
             ~/.cargo/registry
             ~/.cargo/git
-            /usr/local/lib/android/sdk/ndk
-            work/src/reims-vgpu/target
-            work/src/metal2vulkan/target
+            ~/.cache/gpu-host/rvg-target
+            ~/.cache/gpu-host/m2v-target
           key: gpu-host-${{ hashFiles('gpu/**', '.github/workflows/gpu-host.yml') }}
           restore-keys: |
             gpu-host-
@@ -85,6 +84,12 @@ jobs:
         run: |
           set -e
           . "$HOME/.cargo/env"
+          # The cache holds the two target dirs under $HOME: restoring them into the clones'
+          # paths would leave the clones with nowhere to go. Linked, they are the build's own.
+          mkdir -p "$HOME/.cache/gpu-host"
+          rm -rf work/src/reims-vgpu/target work/src/metal2vulkan/target
+          ln -sfn "$HOME/.cache/gpu-host/rvg-target" work/src/reims-vgpu/target
+          ln -sfn "$HOME/.cache/gpu-host/m2v-target" work/src/metal2vulkan/target
           scripts/build-gpu.sh lib host
           ls -l build/gpu/dist/lib build/gpu/dist/bin build/gpu/host/bin build/gpu/host/lib
           # The format change has to be in the library this build ships, or the translation is
