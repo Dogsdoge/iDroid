@@ -129,89 +129,94 @@ func plainMappings(b []byte) ([]mapping, error) {
 // applySlideV2 is the same for a cache whose slide info is version 2 (iOS 16 and older):
 // the header is laid out alike, but a rebase word packs a 51-bit offset in bits 0-50 and
 // the next rebase's distance, in 8-byte units, in bits 51-61.
-func applySlideV2(b []byte, m mapping) (int, error) {
-	if m.sfoff > uint64(len(b)) {
-		return 0, fmt.Errorf("slide info out of range (mapping at %#x)", m.addr)
-	}
-	s := b[m.sfoff:]
-	// struct dyld_cache_slide_info2: version, page_size, page_starts_offset and count,
-	// page_extras_offset and count, delta_mask, value_add; the two tables follow it, and
-	// their entries are offsets in units of 4 bytes.
+// slideV2 is a version 2 slide table, wherever it sits: the six words, then the two tables
+// it points at, with a delta in the mask bits of each rebase word.
+type slideV2 struct {
+	pageSize, startsOff, startsCount, extrasOff, extrasCount uint64
+	deltaMask, valueAdd                                     uint64
+}
+
+func readSlideV2(s []byte) (slideV2, error) {
+	var v slideV2
 	if len(s) < 40 {
-		return 0, fmt.Errorf("short slide info (mapping at %#x)", m.addr)
+		return v, fmt.Errorf("short slide info")
 	}
-	version := le.Uint32(s)
-	if version != 2 {
-		return 0, fmt.Errorf("slide info v%d not handled (mapping at %#x)", version, m.addr)
+	if version := le.Uint32(s); version != 2 {
+		return v, fmt.Errorf("slide info v%d not handled", version)
 	}
-	pageSize := uint64(le.Uint32(s[4:]))
-	startsOff := uint64(le.Uint32(s[8:]))
-	startsCount := uint64(le.Uint32(s[12:]))
-	extrasOff := uint64(le.Uint32(s[16:]))
-	extrasCount := uint64(le.Uint32(s[20:]))
-	deltaMask := le.Uint64(s[24:])
-	valueAdd := le.Uint64(s[32:])
-	valueMask := ^deltaMask
-	if deltaMask == 0 {
-		return 0, fmt.Errorf("slide info without a delta mask (mapping at %#x)", m.addr)
+	v.pageSize = uint64(le.Uint32(s[4:]))
+	v.startsOff = uint64(le.Uint32(s[8:]))
+	v.startsCount = uint64(le.Uint32(s[12:]))
+	v.extrasOff = uint64(le.Uint32(s[16:]))
+	v.extrasCount = uint64(le.Uint32(s[20:]))
+	v.deltaMask = le.Uint64(s[24:])
+	v.valueAdd = le.Uint64(s[32:])
+	if v.deltaMask == 0 {
+		return v, fmt.Errorf("slide info without a delta mask")
 	}
-	deltaShift := uint(bits.TrailingZeros64(deltaMask)) - 2
-	if startsOff+startsCount*2 > uint64(len(s)) || extrasOff+extrasCount*2 > uint64(len(s)) {
-		return 0, fmt.Errorf("slide info page table out of range (mapping at %#x)", m.addr)
+	if v.startsOff+v.startsCount*2 > uint64(len(s)) || v.extrasOff+v.extrasCount*2 > uint64(len(s)) {
+		return v, fmt.Errorf("slide info page table out of range")
 	}
+	return v, nil
+}
+
+// applySlideV2 walks every chain of the table, asking locate where the cache-relative byte
+// offset is in b: one mapping's own space, or the whole cache for the one table an older
+// header keeps (slideInfoOffsetUnused).
+func applySlideV2(b, s []byte, locate func(rel uint64) (uint64, bool)) (int, error) {
+	v, err := readSlideV2(s)
+	if err != nil {
+		return 0, err
+	}
+	shift := uint(bits.TrailingZeros64(v.deltaMask)) - 2
+	valueMask := ^v.deltaMask
 	fixed := 0
-	// walk follows one chain: each location holds the next delta in its mask bits and the
-	// pointer, which value_add turns into a runtime address, in the rest.
-	walk := func(page, offset uint64) error {
+	rebase := func(page, off uint64) (uint64, error) {
+		at, ok := locate(page*v.pageSize + off)
+		if !ok || at > uint64(len(b)) || uint64(len(b))-at < 8 {
+			return 0, fmt.Errorf("rebase chain out of range (page %d, offset %#x)", page, off)
+		}
+		raw := le.Uint64(b[at:])
+		delta := (raw & v.deltaMask) >> shift
+		value := raw & valueMask
+		if value != 0 {
+			value += v.valueAdd
+			if (value &^ (uint64(1) << 63))>>48 != 0 {
+				return 0, fmt.Errorf("rebase at %#x is not a user address (%#x, page %d, offset %#x)", at, value, page, off)
+			}
+		}
+		le.PutUint64(b[at:], value)
+		fixed++
+		return delta, nil
+	}
+	walk := func(page, off uint64) error {
 		for {
-			loc := m.foff + page*pageSize + offset
-			if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
-				return fmt.Errorf("rebase chain out of range (mapping at %#x, page %d, offset %#x)", m.addr, page, offset)
+			delta, err := rebase(page, off)
+			if err != nil {
+				return err
 			}
-			raw := le.Uint64(b[loc:])
-			delta := (raw & deltaMask) >> deltaShift
-			// dyld's own loop keeps the masked value, bit 63 and all: iOS user space runs
-			// with top-byte-ignore, so the signature bits are not part of the address.
-			value := raw & valueMask
-			if value != 0 {
-				value += valueAdd
-				if (value &^ (uint64(1) << 63))>>48 != 0 {
-					head := s
-					if len(head) > 48 {
-						head = head[:48]
-					}
-					return fmt.Errorf("rebase at %#x is not a user address (%#x, raw %#x, page %d, offset %#x, start %#x, page size %d, delta mask %#x, value add %#x, starts %d, extras %d, sfoff %#x, header %x)",
-						loc, value, raw, page, offset, le.Uint16(s[startsOff+page*2:]), pageSize, deltaMask, valueAdd, startsCount, extrasCount, m.sfoff, head)
-				}
-			}
-			le.PutUint64(b[loc:], value)
-			fixed++
 			if delta == 0 {
 				return nil
 			}
-			offset += delta
+			off += delta
 		}
 	}
-	for page := uint64(0); page < startsCount; page++ {
-		start := le.Uint16(s[startsOff+page*2:])
+	for page := uint64(0); page < v.startsCount; page++ {
+		start := le.Uint16(s[v.startsOff+page*2:])
 		if start == 0x4000 { // DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE
 			continue
 		}
-		if start&0x8000 == 0 { // one chain in the page, at start*4
+		if start&0x8000 == 0 {
 			if err := walk(page, uint64(start)*4); err != nil {
 				return fixed, err
 			}
 			continue
 		}
-		// Several chains: page_extras holds their starts from the low 14 bits on, and the
-		// entry with 0x8000 is the last.
-		if extrasCount == 0 {
-			return fixed, fmt.Errorf("slide info page %d starts in page_extras but the table is empty (mapping at %#x, start %#x)",
-				page, m.addr, start)
+		if v.extrasCount == 0 {
+			return fixed, fmt.Errorf("page %d starts in page_extras but the table is empty", page)
 		}
-		idx := uint64(start & 0x3FFF)
-		for ; idx < extrasCount; idx++ {
-			extra := le.Uint16(s[extrasOff+idx*2:])
+		for idx := uint64(start & 0x3FFF); idx < v.extrasCount; idx++ {
+			extra := le.Uint16(s[v.extrasOff+idx*2:])
 			if err := walk(page, uint64(extra&0x3FFF)*4); err != nil {
 				return fixed, err
 			}
@@ -221,6 +226,61 @@ func applySlideV2(b []byte, m mapping) (int, error) {
 		}
 	}
 	return fixed, nil
+}
+
+// applySlideV2Mapping applies a mapping's own table (dyld 4 and later: mappingWithSlide).
+func applySlideV2Mapping(b []byte, m mapping) (int, error) {
+	return applySlideV2(b, b[m.sfoff:], func(rel uint64) (uint64, bool) {
+		if rel >= m.size || m.foff+rel >= uint64(len(b)) {
+			return 0, false
+		}
+		return m.foff + rel, true
+	})
+}
+
+// cacheMappings is the header's older mapping table (mappingOffset at 0x10), 32 bytes each.
+func cacheMappings(b []byte) []mapping {
+	if len(b) < 0x18 {
+		return nil
+	}
+	off, n := uint64(le.Uint32(b[0x10:])), uint64(le.Uint32(b[0x14:]))
+	var out []mapping
+	for i := uint64(0); i < n; i++ {
+		at := off + i*32
+		if at+32 > uint64(len(b)) {
+			break
+		}
+		p := b[at:]
+		out = append(out, mapping{addr: le.Uint64(p), size: le.Uint64(p[8:]), foff: le.Uint64(p[16:]),
+			initp: le.Uint32(p[28:])})
+	}
+	return out
+}
+
+// applySlideV2Global applies the one table an older header keeps for the whole cache, in
+// slideInfoOffsetUnused/slideInfoSizeUnused (0x38/0x40): its page index counts from the
+// first mapping's address, and a location is in whichever mapping holds that address.
+func applySlideV2Global(b []byte, maps []mapping) (int, error) {
+	if len(b) < 0x48 {
+		return 0, nil
+	}
+	off, size := le.Uint64(b[0x38:]), le.Uint64(b[0x40:])
+	if off == 0 || size == 0 || off+size > uint64(len(b)) {
+		return 0, nil
+	}
+	base := uint64(0)
+	if len(maps) > 0 {
+		base = maps[0].addr
+	}
+	return applySlideV2(b, b[off:], func(rel uint64) (uint64, bool) {
+		addr := base + rel
+		for _, m := range maps {
+			if addr >= m.addr && addr < m.addr+m.size {
+				return m.foff + addr - m.addr, true
+			}
+		}
+		return 0, false
+	})
 }
 
 func applySlideV5(b []byte, m mapping) (int, error) {
@@ -795,6 +855,14 @@ func prepareCacheFile(path string, o Options) error {
 			return err
 		}
 		rebases := 0
+		if len(slide) == 0 {
+			// An older header (iOS 16) keeps one table for the whole cache.
+			n, err := applySlideV2Global(b, cacheMappings(b))
+			if err != nil {
+				return err
+			}
+			rebases = n
+		}
 		for _, m := range slide {
 			if m.sfsize == 0 {
 				continue
@@ -807,7 +875,7 @@ func prepareCacheFile(path string, o Options) error {
 			n := 0
 			var err error
 			if version == 2 {
-				n, err = applySlideV2(b, m)
+				n, err = applySlideV2Mapping(b, m)
 			} else {
 				n, err = applySlideV5(b, m)
 			}
