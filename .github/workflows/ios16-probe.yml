@@ -134,7 +134,12 @@ jobs:
           grep -v '^\[.*\] ' boot-df.log | tail -8
           grep 'guest fault' boot-df.log | tail -2
           echo "launchd start $(date +%T)"
-          timeout 600 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /sbin/launchd > boot-launchd.log 2>&1
+          # The panel link: the run has no app to show the frames, so a tool takes pictures
+          # of it instead (the first at once, then every change, one saved every 20 s).
+          mkdir -p shots
+          python3 tools/panel_shots.py shots 620 --every 20 --max 32 > panel-shots.log 2>&1 &
+          shots=$!
+          timeout 600 build/android/ikernel --root "$R" --panel-port 27042 --log trap,missing /sbin/launchd > boot-launchd.log 2>&1
           code=$?
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then
@@ -143,6 +148,8 @@ jobs:
           fi
           grep -v '^\[.*\] ' boot-launchd.log | tail -25
           grep 'guest fault' boot-launchd.log | tail -3
+          wait $shots
+          cat panel-shots.log
           exit 0
       - name: Guest logs
         run: |
@@ -152,6 +159,7 @@ jobs:
           cp -a "$R/var/log" guest-logs/ 2>/dev/null
           cp -a "$R/var/mobile/Library/Logs" guest-logs/ 2>/dev/null
           cp -a "$R/var/db/diagnostics" guest-logs/ 2>/dev/null
+          cp -a "$R/var/db/uuidtext" guest-logs/ 2>/dev/null
           du -sh guest-logs/* 2>/dev/null
           exit 0
       - uses: actions/upload-artifact@v7
@@ -164,4 +172,6 @@ jobs:
             install.log
             guest-bin
             guest-logs
+            shots
+            panel-shots.log
           if-no-files-found: warn
