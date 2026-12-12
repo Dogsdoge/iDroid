@@ -2416,8 +2416,21 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           Swap swap;
           swap.id = ids[0];
           for (int l = 1; l <= 4 && !swap.surface; ++l) swap.surface = ids[l];
-          // iOS 16's state has none there (they are pointers, not ids): the layers it set by
-          // selector 6 are what the swap shows.
+          // iOS 16's state names them elsewhere: the swap's id at 0x50 and its surface at
+          // 0x54 (its words at 0x98 are pointers). Measured: five swaps in a row named the
+          // five 1125x2436 surfaces the compositor had just made, 0x6c/0x70 their size.
+          if (!swap.surface && inband.size() >= 0x74 && atoi(identity::get().os_version) < 17) {
+            uint32_t id16 = 0, surface16 = 0;
+            memcpy(&id16, inband.data() + 0x50, 4);
+            memcpy(&surface16, inband.data() + 0x54, 4);
+            if (!swap.id) swap.id = id16;
+            swap.surface = surface16;
+            uint32_t w = 0, h = 0;
+            memcpy(&w, inband.data() + 0x6c, 4);
+            memcpy(&h, inband.data() + 0x70, 4);
+            ILOG(kMissing, "  SwapEnd iOS 16: swap %u, surface %u, %ux%u", id16, surface16, w, h);
+          }
+          // And where even that names none, the layers it set by selector 6 are what it shows.
           for (uint32_t l = 0; l < 8 && !swap.surface; ++l) swap.surface = cn.layer_surface[l];
           if (inband.size() >= 0x2d0) {
             for (int slot = 0; slot < 5; ++slot) {
