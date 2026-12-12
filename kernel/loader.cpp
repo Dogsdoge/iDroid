@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <alloca.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -187,7 +188,11 @@ void map_cache_file(const char* host_path, bool first) {
 // {fsid_t, fsobj_id_t}, u32 osCryptexPathOffset, u32 cachePathOffset, u64 pad,
 // u128 systemWideFunctionVariantFlags, u128 processorFunctionVariantFlags; strings after.
 void make_dynamic_region(const char* guest_dir) {
-  if (!g_cache.dynamic_offset || !g_cache.dynamic_size) return;
+  if (!g_cache.dynamic_offset || !g_cache.dynamic_size) {
+    logf("ikernel: cache has no dynamic region (offset %#llx size %#llx)",
+         (unsigned long long)g_cache.dynamic_offset, (unsigned long long)g_cache.dynamic_size);
+    return;
+  }
   uint64_t addr = g_cache.base + g_cache.dynamic_offset;
   uint64_t len = vm::round_up(g_cache.dynamic_size);
   if (mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE,
@@ -195,22 +200,31 @@ void make_dynamic_region(const char* guest_dir) {
     fatal("dynamic region: %s", strerror(errno));
   vm::mark(addr, len, true);
   auto* p = reinterpret_cast<uint8_t*>(addr);
-  memcpy(p, "dyld_data    v3", 16);
+  // dyld reads the dynamic data by a version of its own: dyld-1042 (iOS 16) knows v0, which
+  // is magic, fsId, fsObjId and nothing else; dyld-1378 (iOS 27) knows v3, which adds the two
+  // paths and the variant flags after the same two ids.
+  const bool v0 = atoi(identity::get().os_version) < 17;
+  memcpy(p, v0 ? "dyld_data    v0" : "dyld_data    v3", 16);
   uint32_t fsid[2] = {static_cast<uint32_t>(g_cache.dev), 0};
   uint32_t objid[2] = {static_cast<uint32_t>(g_cache.ino), static_cast<uint32_t>(g_cache.ino >> 32)};
   memcpy(p + 16, fsid, 8);
   memcpy(p + 24, objid, 8);
-  // The OS cryptex's path is empty where the cache is on the System volume (watchOS).
-  static const char kCryptex[] = "/System/Cryptexes/OS";
-  bool cryptex = strncmp(guest_dir, kCryptex, sizeof kCryptex - 1) == 0;
-  uint32_t cryptex_off = 80;
-  memcpy(p + 32, &cryptex_off, 4);
-  strcpy(reinterpret_cast<char*>(p + cryptex_off), cryptex ? kCryptex : "");
-  uint32_t cache_off = 256;
-  memcpy(p + 36, &cache_off, 4);
-  strcpy(reinterpret_cast<char*>(p + cache_off), cache_guest_path());
+  if (!v0) {
+    // The OS cryptex's path is empty where the cache is on the System volume (watchOS).
+    static const char kCryptex[] = "/System/Cryptexes/OS";
+    bool cryptex = strncmp(guest_dir, kCryptex, sizeof kCryptex - 1) == 0;
+    uint32_t cryptex_off = 80;
+    memcpy(p + 32, &cryptex_off, 4);
+    strcpy(reinterpret_cast<char*>(p + cryptex_off), cryptex ? kCryptex : "");
+    uint32_t cache_off = 256;
+    memcpy(p + 36, &cache_off, 4);
+    strcpy(reinterpret_cast<char*>(p + cache_off), cache_guest_path());
+  }
   mprotect(p, len, PROT_READ);
   register_file(g_cache.dev, g_cache.ino, cache_guest_path());
+  logf("ikernel: cache dynamic data %s @%#llx+%#llx dev %#x ino %#llx", v0 ? "v0" : "v3",
+       (unsigned long long)addr, (unsigned long long)g_cache.dynamic_size,
+       (unsigned)g_cache.dev, (unsigned long long)g_cache.ino);
 }
 
 // Where there is a GPU, the window server composites with Metal as it does on a phone:
