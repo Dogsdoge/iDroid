@@ -71,7 +71,9 @@ jobs:
           git log --oneline -3
 
       - name: The bundle answers no raster order groups
-        run: python3 "$GITHUB_WORKSPACE/gpu/bundle/no-rog.py" work/src/reims-vgpu/guest/bundle/src/RgfxMetalDevice.mm
+        run: |
+          python3 "$GITHUB_WORKSPACE/gpu/bundle/no-rog.py" work/src/reims-vgpu/guest/bundle/src/RgfxMetalDevice.mm
+          python3 "$GITHUB_WORKSPACE/gpu/bundle/no-rog-air.py" work/src/reims-vgpu/guest/bundle/src/RgfxAirArguments.cpp
 
       - name: Build the bundle (arm64, iOS 16)
         run: |
