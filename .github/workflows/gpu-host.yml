@@ -58,6 +58,7 @@ jobs:
           git -c user.name=iDroid -c user.email=idroid@localhost am -q -3 --keep-cr --whitespace=nowarn \
             "$GITHUB_WORKSPACE"/gpu/patches/metal2vulkan/*.patch
           python3 "$GITHUB_WORKSPACE/gpu/host/rog-relax.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/gpu/host/rgba16unorm-float.py" "$PWD"
 
       - name: Build (library and host)
         run: |
