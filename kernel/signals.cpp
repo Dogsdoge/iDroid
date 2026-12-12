@@ -482,6 +482,14 @@ void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
   logf("ikernel: guest %s (%s pid %d): signal %d code %d pc %#llx lr %#llx sp %#llx fault %#llx", why,
        g_exe_path, proc::self_pid(), sig, si->si_code, (unsigned long long)m.pc, (unsigned long long)m.regs[30],
        (unsigned long long)m.sp, (unsigned long long)reinterpret_cast<uint64_t>(si->si_addr));
+  {
+    uint64_t off = 0;
+    if (const char* img = loader::cache_image_at(m.pc, &off))
+      logf("ikernel: pc is %s + %#llx, instruction %#x", img, (unsigned long long)off,
+           *reinterpret_cast<const uint32_t*>(m.pc));
+    if (const char* lr = loader::cache_image_at(m.regs[30], &off))
+      logf("ikernel: lr is %s + %#llx", lr, (unsigned long long)off);
+  }
   for (int i = 0; i < 30; i += 4)
     logf("  x%-2d %016llx x%-2d %016llx x%-2d %016llx x%-2d %016llx", i,
          (unsigned long long)m.regs[i], i + 1, (unsigned long long)m.regs[i + 1], i + 2,
