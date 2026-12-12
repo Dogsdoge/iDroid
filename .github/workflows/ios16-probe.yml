@@ -17,7 +17,7 @@ on:
         description: Seconds at which to dump SpringBoard and backboardd
         default: "90 180 300"
       gpu_record:
-        description: A gpu/record/*.igdv to answer Metal from, with no host (empty: no GPU)
+        description: A gpu/record/*.igdv to answer Metal from, with no host (empty means no GPU)
         default: ""
 
 concurrency:
