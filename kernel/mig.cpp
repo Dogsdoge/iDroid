@@ -290,9 +290,20 @@ bool parse(Request& rq) {
       if (type == 0 /*port*/) {
         if (rq.nports < 8) memcpy(&rq.ports[rq.nports++], p, 4);
         p += 12;
+      } else if (type == 2 /* OOL ports: an array of names in the sender's memory */) {
+        if (end - p < 16) return false;
+        uint64_t addr;
+        uint32_t cnt;
+        memcpy(&addr, p, 8);
+        memcpy(&cnt, p + 12, 4);
+        if (cnt > 8) cnt = 8;
+        for (uint32_t k = 0; k < cnt; ++k) {
+          if (rq.nports < 8) memcpy(&rq.ports[rq.nports++], reinterpret_cast<void*>(addr + 4ull * k), 4);
+        }
+        p += 16;
       } else {
         if (end - p < 16) return false;
-        p += 16;  // OOL, OOL ports, guarded port
+        p += 16;  // OOL memory, guarded port
       }
     }
   }
