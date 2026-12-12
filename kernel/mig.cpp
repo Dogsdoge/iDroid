@@ -433,7 +433,9 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         uint8_t* scratch = const_cast<uint8_t*>(rq.body);
         memcpy(scratch, names, sizeof names);
         uint32_t cnt = 3, ret = KERN_SUCCESS;
-        uint8_t body[8];
+        // The reply struct is 8-aligned (the descriptor), so its size rounds up to 64 and
+        // the stub asks for exactly that: four bytes of padding after the RetCode.
+        uint8_t body[12] = {};
         memcpy(body, &cnt, 4);
         memcpy(body + 4, &ret, 4);
         n = r.ool_ports_at(reinterpret_cast<uint64_t>(scratch), 3, MACH_MSG_TYPE_MOVE_SEND, body, sizeof body);
