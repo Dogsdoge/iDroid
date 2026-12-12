@@ -7,6 +7,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      guest_bundle:
+        description: Which Metal bundle goes into the root - official (iOS 27) or ios16 (arm64)
+        default: official
 
 permissions:
   contents: read
@@ -79,6 +83,30 @@ jobs:
           cp /tmp/official/lib/arm64-v8a/libmain_hook.so /tmp/official/lib/arm64-v8a/libhook_impl.so \
              /tmp/official/lib/arm64-v8a/libfile_redirect_hook.so /tmp/official/lib/arm64-v8a/libgsl_alloc_hook.so \
              build/gpu/driver/
+          # The iOS 16 branch's own Metal bundle: arm64 and iOS 16.0, built by the
+          # ios16-bundle workflow. The official one is arm64e/min 27, which an arm64 root cannot load.
+          if [ "${{ github.event.inputs.guest_bundle }}" = "ios16" ]; then
+            T="${{ github.token }}"
+            run=$(curl -s -H "Authorization: Bearer $T" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ios16-bundle.yml/runs?status=success&per_page=1" |
+              python3 -c "import json,sys
+          runs=json.load(sys.stdin).get('workflow_runs',[])
+          print(runs[0]['id'] if runs else '')")
+            [ -n "$run" ] || { echo "no successful ios16-bundle run"; exit 1; }
+            id=$(curl -s -H "Authorization: Bearer $T" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/runs/$run/artifacts" |
+              python3 -c "import json,sys
+          arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='ios16-bundle' and not a['expired']]
+          print(arts[0]['id'] if arts else '')")
+            url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $T" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip")
+            curl -sL -o ios16-bundle.zip "$url"
+            rm -rf /tmp/ios16bundle && mkdir -p /tmp/ios16bundle
+            unzip -q -o ios16-bundle.zip -d /tmp/ios16bundle
+            rm -rf build/gpu/bundle/reims-graphics.bundle
+            cp -R /tmp/ios16bundle/reims-graphics.bundle build/gpu/bundle/
+            python3 tools/macho_summary.py build/gpu/bundle/reims-graphics.bundle/reims-graphics
+          fi
           ls -l build/camera build/guest-audio build/guest-installer build/guest-dns \
                 build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/gpu/driver
 
@@ -120,13 +148,15 @@ jobs:
         run: |
           scripts/build-apk.sh | tee build/apk.log
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
-          NAME=iDroid-rmx3562-$(git rev-parse --short HEAD)
+          VARIANT="${{ github.event.inputs.guest_bundle }}"
+          [ -n "$VARIANT" ] || VARIANT=official
+          NAME=iDroid-rmx3562-$VARIANT-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" > "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: iDroid-rmx3562
+          name: iDroid-rmx3562-${{ github.event.inputs.guest_bundle || 'official' }}
           path: out/
           if-no-files-found: error
