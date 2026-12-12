@@ -884,7 +884,17 @@ func prepareCacheFile(path string, o Options) error {
 			}
 			rebases += n
 		}
-		fmt.Printf("cache %s: %d rebases\n", filepath.Base(path), rebases)
+		maps := cacheMappings(b)
+		so, ss := uint64(0), uint64(0)
+		if len(b) >= 0x48 {
+			so, ss = le.Uint64(b[0x38:]), le.Uint64(b[0x40:])
+		}
+		ws, wc := uint32(0), uint32(0)
+		if len(b) >= 0x140 {
+			ws, wc = le.Uint32(b[0x138:]), le.Uint32(b[0x13c:])
+		}
+		fmt.Printf("cache %s: %d rebases, maps %d, slide %#x/%#x, withSlide %d at %#x\n",
+			filepath.Base(path), rebases, len(maps), so, ss, wc, ws)
 		plain, err := plainMappings(b)
 		if err != nil {
 			return err
