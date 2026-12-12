@@ -21,26 +21,40 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - name: Toolchain
+      # The SDK's libc++ is Xcode's, and needs the builtins a recent clang has
+      # (__builtin_clzg among them): Ubuntu's own clang is too old for it.
+      - name: Toolchain (clang 20)
         run: |
+          set -e
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/llvm.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm-20.list >/dev/null
           sudo apt-get update -q
-          sudo apt-get install -y -q clang lld llvm git
-          clang --version | head -2
-          ld64.lld --version | head -2 || true
+          sudo apt-get install -y -q clang-20 lld-20 git
+          clang++-20 --version | head -2
+          ls /usr/lib/llvm-20/bin/ld64.lld
+          echo "CC20=clang-20" >> "$GITHUB_ENV"
 
       # The source is written against a recent Metal (MTLTensor, mesh pipelines' archives):
       # the iOS 16 SDK cannot compile it. The newest SDK compiles it, and the target's
       # minimum of 16.0 leaves every newer import weak (the bundle links with
       # -undefined dynamic_lookup), so Apple's Metal on iOS 16 resolves what it has.
-      - name: iOS SDK (xybp888, iPhoneOS27.2)
+      - name: iOS SDK (xybp888, iPhoneOS27.2), cached
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: sdks
+          key: ios-sdk-27.2-v1
+      - name: iOS SDK (fetch on a miss)
+        if: steps.sdk.outputs.cache-hit != 'true'
         run: |
           set -e
           git clone -q --filter=blob:none --sparse https://github.com/xybp888/iOS-SDKs sdks
           cd sdks
           git sparse-checkout set iPhoneOS27.2.sdk
-          du -sh iPhoneOS27.2.sdk
-          ls iPhoneOS27.2.sdk | head -5
-          echo "SDK=$PWD/iPhoneOS27.2.sdk" >> "$GITHUB_ENV"
+      - name: iOS SDK (path)
+        run: |
+          du -sh sdks/iPhoneOS27.2.sdk
+          echo "SDK=$GITHUB_WORKSPACE/sdks/iPhoneOS27.2.sdk" >> "$GITHUB_ENV"
 
       - name: reims-vgpu at the pinned commit, prepared, with the patches
         run: |
@@ -70,16 +84,16 @@ jobs:
           CORE="RgfxObjectModel RgfxCaps RgfxRingWriter RgfxSerializer RgfxEncoder RgfxWireLayout RgfxRegion RgfxReplyReader RgfxLibraryKey RgfxCompletionThread RgfxFunctionConstants RgfxBinaryArchiveFile RgfxAirArguments RgfxKnownPipelines RgfxSlabs RgfxIcbSlotTable RgfxLibraryStream RgfxMetallibWriter RgfxGLLowering RgfxClMode RgfxLog RgfxFilePages RgfxMemoryShadow RgfxFiles RgfxVideoDriver RgfxVideoH264 RgfxVideoH265"
           fail=0
           for n in $CORE; do
-            clang++ $COMMON -c "$SRC/src/$n.cpp" -o "$OBJ/$n.o" > "$OBJ/$n.log" 2>&1 || { echo "FAIL $n"; tail -25 "$OBJ/$n.log"; fail=1; }
+            clang++-20 $COMMON -c "$SRC/src/$n.cpp" -o "$OBJ/$n.o" > "$OBJ/$n.log" 2>&1 || { echo "FAIL $n"; tail -25 "$OBJ/$n.log"; fail=1; }
           done
           for src in "$SRC"/src/*.mm; do
             n=$(basename "${src%.*}")
-            clang++ $COMMON $OBJC -c "$src" -o "$OBJ/$n.o" > "$OBJ/$n.log" 2>&1 || { echo "FAIL $n"; tail -25 "$OBJ/$n.log"; fail=1; }
+            clang++-20 $COMMON $OBJC -c "$src" -o "$OBJ/$n.o" > "$OBJ/$n.log" 2>&1 || { echo "FAIL $n"; tail -25 "$OBJ/$n.log"; fail=1; }
           done
           [ "$fail" = 0 ] || { echo "compile failures above"; exit 1; }
           B="$OUT/reims-graphics.bundle"
           rm -rf "$B"; mkdir -p "$B"
-          clang++ $TARGET -isysroot "$SDK" -fuse-ld=lld -fobjc-arc -bundle -undefined dynamic_lookup -framework Metal -framework Foundation -framework IOKit -framework IOSurface -F "$COMPAT" -framework IOGPU "$OBJ"/*.o -o "$B/reims-graphics"
+          clang++-20 $TARGET -isysroot "$SDK" -fuse-ld=/usr/lib/llvm-20/bin/ld64.lld -fobjc-arc -bundle -undefined dynamic_lookup -framework Metal -framework Foundation -framework IOKit -framework IOSurface -F "$COMPAT" -framework IOGPU "$OBJ"/*.o -o "$B/reims-graphics"
           WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
           sed -e 's/MacOSX/iPhoneOS/' -e 's|<string>26.0</string>|<string>16.0</string>|' \
             "$SRC/Info.plist" > "$B/Info.plist"
