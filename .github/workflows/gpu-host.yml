@@ -32,7 +32,7 @@ jobs:
             ~/.rustup
             ~/.cargo/registry
             ~/.cargo/git
-            ${{ env.ANDROID_HOME }}/ndk
+            /usr/local/lib/android/sdk/ndk
             work/src/reims-vgpu/target
             work/src/metal2vulkan/target
           key: gpu-host-${{ hashFiles('gpu/**', '.github/workflows/gpu-host.yml') }}
