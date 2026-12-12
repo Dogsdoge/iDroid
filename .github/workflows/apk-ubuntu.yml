@@ -11,6 +11,9 @@ on:
       guest_bundle:
         description: Which Metal bundle goes into the root - official (iOS 27) or ios16 (arm64)
         default: official
+      gpu_host:
+        description: Which host library and gpu-host - official (v0.4) or ours (relaxed raster order groups)
+        default: official
 
 permissions:
   contents: read
@@ -110,6 +113,35 @@ jobs:
           ls -l build/camera build/guest-audio build/guest-installer build/guest-dns \
                 build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/gpu/driver
 
+      # The host built here (gpu-host.yml): metal2vulkan without its refusal of a raster
+      # order group, which QuartzCore's iOS 16 inplace_copy_lph names.
+      - name: GPU host (ours, relaxed raster order groups)
+        if: github.event.inputs.gpu_host == 'ours'
+        run: |
+          set -e
+          T="${{ github.token }}"
+          run=$(curl -s -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/gpu-host.yml/runs?status=success&per_page=1" |
+            python3 -c "import json,sys
+          runs=json.load(sys.stdin).get('workflow_runs',[])
+          print(runs[0]['id'] if runs else '')")
+          [ -n "$run" ] || { echo 'no successful gpu-host run'; exit 1; }
+          id=$(curl -s -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/runs/$run/artifacts" |
+            python3 -c "import json,sys
+          arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='gpu-host']
+          print(arts[0]['id'] if arts else '')")
+          url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip")
+          curl -sL -o gpu-host.zip "$url"
+          rm -rf /tmp/gpuhost && mkdir -p /tmp/gpuhost
+          unzip -q -o gpu-host.zip -d /tmp/gpuhost
+          cp /tmp/gpuhost/dist/lib/libreims_vgpu.so build/gpu/host/lib/
+          cp /tmp/gpuhost/dist/bin/reims-vgpu-compile build/gpu/host/bin/
+          cp /tmp/gpuhost/host/bin/gpu-host build/gpu/host/bin/gpu-host
+          file build/gpu/host/lib/libreims_vgpu.so build/gpu/host/bin/gpu-host | head -4
+          ls -l build/gpu/host/lib build/gpu/host/bin | head -8
+
       - name: PanVK driver (Mali-G610, Vulkan on mali_kbase)
         run: |
           curl -fsSL -o panvk.zip "$PANVK_URL"
@@ -154,7 +186,9 @@ jobs:
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           VARIANT="${{ github.event.inputs.guest_bundle }}"
           [ -n "$VARIANT" ] || VARIANT=official
-          NAME=iDroid-rmx3562-$VARIANT-$(git rev-parse --short HEAD)
+          HOSTV=""
+          [ "${{ github.event.inputs.gpu_host }}" = "ours" ] && HOSTV="-roghost"
+          NAME=iDroid-rmx3562-$VARIANT$HOSTV-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" > "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
