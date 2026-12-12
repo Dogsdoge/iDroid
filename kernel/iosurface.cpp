@@ -277,7 +277,51 @@ void drop_global(uint32_t id) {
 
 // The create/lookup reply ("lock result"): 0x88 bytes, then one 0x98-byte record per
 // plane (at least one).
+//
+// iOS 16's is not that: 0x980 bytes, with the macro surface's fields at 0x00 (the pixels'
+// address), 0x08 (the state page), 0x18 (its id), 0x20/0x24 (width, height), 0x28 (bytes a
+// row), 0x2c (plane 0's offset, for a surface that counts no planes) and 0x38 (the plane
+// count), then one 0x80-byte record a plane from 0x68. Read from IOSurface.framework of
+// 16.7.16 (iPhone10,3): its client object is the reply at +0x68, and its accessors read
+// +0x80 (id), +0x88 (width), +0x8c (height), +0x90 (bytes a row), +0x94 (plane 0's offset),
+// +0xa0 (plane count), +0x68 (the pixels) and, a plane, +0xd0 + i*0x80 (its width), +0xd4
+// (its height), +0xdc (its offset), +0xe0 (its bytes a row), +0xe8 (its bytes an element).
+// The client is allocated 0xa00 - planes*0x80 bytes, and the reply is copied whole: what
+// comes after the records is not read here, so it is zero.
+void reply_iOS16(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& out) {
+  out.assign(0x980, 0);
+  uint8_t* b = out.data();
+  auto u64 = [&](size_t off, uint64_t v) { memcpy(b + off, &v, 8); };
+  auto u32 = [&](size_t off, uint32_t v) { memcpy(b + off, &v, 4); };
+  auto u16 = [&](size_t off, uint16_t v) { memcpy(b + off, &v, 2); };
+  u64(0x00, l.addr + kStatePage);  // the pixels
+  u64(0x08, l.addr);               // the state page before them
+  u64(0x10, l.addr + kState2);
+  u32(0x18, id);
+  u32(0x20, p.width);
+  u32(0x24, p.height);
+  u32(0x28, p.bytes_per_row);
+  u32(0x2c, 0);  // plane 0's offset from the pixels
+  u32(0x38, p.plane_count);
+  for (uint32_t i = 0; i < p.plane_count; ++i) {
+    const Plane& pl = p.planes[i];
+    size_t o = 0x68 + i * 0x80ull;
+    u32(o + 0x00, pl.width);
+    u32(o + 0x04, pl.height);
+    u32(o + 0x0c, pl.offset);
+    u32(o + 0x10, pl.bytes_per_row);
+    u16(o + 0x18, pl.bytes_per_element);
+    b[o + 0x1a] = pl.element_width;
+    b[o + 0x1b] = pl.element_height;
+    b[o + 0x54] = 0;  // not a compressed plane
+  }
+}
+
 void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& out) {
+  if (atoi(identity::get().os_version) < 17) {
+    reply_iOS16(p, id, l, out);
+    return;
+  }
   uint32_t n = p.plane_count ? p.plane_count : 1;
   out.assign(0x88 + n * 0x98ull, 0);
   uint8_t* b = out.data();
