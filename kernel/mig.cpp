@@ -428,31 +428,17 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       uint32_t names[3] = {0, 0, 0};
       for (int k = 0; k < 3; ++k) ipc::registered_get(static_cast<int>(rq.kobj_data), k, &names[k]);
       if (atoi(identity::get().os_version) < 17) {
-        // TEMP probe: launchd_cache_loader's __got slot for _mach_ports_lookup is at
-        // 0x1000040f0; dump the stub it resolved to so its reply check can be read.
-        char self_path[256] = {};
-        if (proc::path_of(proc::self_pid(), self_path, sizeof self_path) &&
-            !strcmp(self_path, "/usr/libexec/launchd_cache_loader")) {
-          uint64_t fn = 0;
-          memcpy(&fn, reinterpret_cast<void*>(0x1000040f0ull), 8);
-          ILOG(kMissing, "mpl stub %#llx", (unsigned long long)fn);
-          for (int i = 0; i < 1024; i += 16) {
-            uint32_t w[4];
-            memcpy(w, reinterpret_cast<void*>(fn + i), sizeof w);
-            ILOG(kMissing, "fn %03x: %08x %08x %08x %08x", i, w[0], w[1], w[2], w[3]);
-          }
-        }
         // The array's names must live in the caller's memory; its message is a header with
         // no body, so the tail of the buffer it sent from is free until the reply lands.
         uint8_t* scratch = const_cast<uint8_t*>(rq.body);
         memcpy(scratch, names, sizeof names);
-        uint32_t cnt = 3, ret = KERN_SUCCESS;
-        // The reply struct is 8-aligned (the descriptor), so its size rounds up to 64 and
-        // the stub asks for exactly that: four bytes of padding after the RetCode.
-        uint8_t body[12] = {};
-        memcpy(body, &cnt, 4);
-        memcpy(body + 4, &ret, 4);
-        n = r.ool_ports_at(reinterpret_cast<uint64_t>(scratch), 3, MACH_MSG_TYPE_MOVE_SEND, body, sizeof body);
+        // The stub's reply (read off libsystem_kernel's mach_ports_lookup at
+        // 0x1c2619a88) is 56 bytes: header, one descriptor at 28, NDR, the count at 52,
+        // and no RetCode at all. Its check is msgh_size == 56, descriptor_count == 1,
+        // msgh_remote_port == 0, bytes 38/39 == disposition MOVE_SEND / type OOL_PORTS,
+        // and descriptor.count == init_port_setCnt.
+        uint32_t cnt = 3;
+        n = r.ool_ports_at(reinterpret_cast<uint64_t>(scratch), 3, MACH_MSG_TYPE_MOVE_SEND, &cnt, 4);
       } else {
         uint32_t disp[3] = {MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND};
         n = r.ports(names, disp, 3);
