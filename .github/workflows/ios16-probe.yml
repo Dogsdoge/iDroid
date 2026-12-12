@@ -1,6 +1,7 @@
-# iPhone X / iOS 16 boot probe, on GitHub's runners: ikernel is built on x86 (the NDK's
-# host tools are x86 only), then an arm64 runner installs the 16.7.16 firmware into a root
-# with fwprep and runs the root's own binaries. No phone, no Xcode.
+# iPhone X / iOS 16 boot probe: build ikernel on x86, then an arm64 runner installs the
+# 16.7.16 firmware with fwprep and runs the root's own binaries. The installed root is
+# cached by the fwprep sources' hash, so a run that changes no installer code skips the
+# extraction and goes straight to the boot. No phone, no Xcode.
 name: iOS 16 probe
 
 on:
@@ -55,72 +56,60 @@ jobs:
         with:
           name: ikernel
           path: build/android
-      - name: Room for the firmware
-        run: |
-          df -h /
-          mkdir -p "$IDROID_LOCAL_DIR"
-          FREE=$(df --output=avail -BG "$IDROID_LOCAL_DIR" | tail -1 | tr -dc 0-9)
-          echo "free ${FREE}G"
-          [ "$FREE" -ge 16 ]
       - name: fwprep
         run: |
           chmod 755 build/android/ikernel
           scripts/build-fwprep.sh host
-      # The members are 7.3 GB unpacked; the IPSW is 5.75 GB. Keep the unpacked ones so a
-      # run needs no download and no unzip: the cache is the slow part of every run.
-      - name: Firmware (cache)
-        id: fw
+      # The root takes ~2.5 minutes to extract (the System volume alone 131 s). It changes
+      # only with fwprep's sources, so key it by their hash and skip the install on a hit.
+      - name: Root (cache)
+        id: root
         uses: actions/cache/restore@v4
         with:
-          path: work/local/firmware
-          key: fw-iphone10_3-16.7.16-20H392
-      - name: IPSW (download on a miss)
-        if: steps.fw.outputs.cache-hit != 'true'
+          path: work/local/root
+          key: root-${{ hashFiles('tools/fwprep/**', 'kernel/loader.cpp') }}-iphone10_3-16.7.16
+      - name: Firmware (download on a root miss)
+        if: steps.root.outputs.cache-hit != 'true'
         run: |
+          mkdir -p "$IDROID_LOCAL_DIR" "$IDROID_LOCAL_DIR/firmware"
+          df -h /
           time curl -fsSL --retry 5 --retry-all-errors -C - -o "$IDROID_LOCAL_DIR/fw.ipsw" "$IPSW_URL"
-          ls -l "$IDROID_LOCAL_DIR/fw.ipsw"
-      - name: Members (unpack on a miss)
-        if: steps.fw.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$IDROID_LOCAL_DIR/firmware"
           for m in Firmware/all_flash/DeviceTree.d22ap.im4p 087-86593-047.dmg 087-86698-044.dmg; do
             unzip -p "$IDROID_LOCAL_DIR/fw.ipsw" "$m" > "$IDROID_LOCAL_DIR/firmware/$(basename "$m")"
           done
           rm -f "$IDROID_LOCAL_DIR/fw.ipsw"
           ls -l "$IDROID_LOCAL_DIR/firmware"
-      - name: Firmware (save)
-        if: steps.fw.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: work/local/firmware
-          key: fw-iphone10_3-16.7.16-20H392
-      - name: Install the firmware
+      - name: Install the firmware (on a root miss)
+        if: steps.root.outputs.cache-hit != 'true'
         run: |
           set +e
-          echo "install start $(date +%T)"
           build/host/fwprep install -device iPhone10,3 \
             -firmware "$IDROID_LOCAL_DIR/firmware" \
             -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1
-          echo "install done $(date +%T)"
-          grep -v '^progress ' install.log | grep 'cache ' | head -20
-          grep -v '^progress ' install.log | head -20
-          grep -v '^progress ' install.log | tail -20
-          du -sh "$IDROID_LOCAL_DIR/root" 2>/dev/null
-          df -h "$IDROID_LOCAL_DIR"
+          echo "install exit $?"
+          grep -v '^progress ' install.log | head -25
+          grep -v '^progress ' install.log | tail -15
+          rm -rf "$IDROID_LOCAL_DIR/firmware"
           exit 0
+      - name: Root (save)
+        if: steps.root.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: work/local/root
+          key: root-${{ hashFiles('tools/fwprep/**', 'kernel/loader.cpp') }}-iphone10_3-16.7.16
       - name: Cache header
         run: |
           set +e
           D="$IDROID_LOCAL_DIR/root/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
-          python3 tools/cache_probe.py "$D" | head -30
+          python3 tools/cache_probe.py "$D" | head -20
       - name: Boot
         run: |
           set +e
           R="$IDROID_LOCAL_DIR/root"
           echo "df start $(date +%T)"
-          timeout 30 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /bin/df > boot-df.log 2>&1
+          timeout 20 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /bin/df > boot-df.log 2>&1
           echo "df exit $? at $(date +%T)"
-          grep -v '^\[.*\] ' boot-df.log | tail -12
+          grep -v '^\[.*\] ' boot-df.log | tail -15
           grep 'guest fault' boot-df.log | tail -2
           exit 0
       - uses: actions/upload-artifact@v7
@@ -128,6 +117,6 @@ jobs:
         with:
           name: ios16-logs
           path: |
-            boot*.log
+            boot-df.log
             install.log
           if-no-files-found: warn
