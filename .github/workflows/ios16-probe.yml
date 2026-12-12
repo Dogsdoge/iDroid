@@ -17,7 +17,10 @@ permissions:
 env:
   # How long the boot may run (a watchdog stops it sooner, see Boot); a probe that needs the
   # whole ten minutes says so, a wall being looked for does not.
-  BOOT_SECONDS: 600
+  BOOT_SECONDS: 420
+  # When to ask the processes that would draw where they stand (SIGPWR; the ikernel logs
+  # every guest thread's pc, lr and frames). Seconds from the boot's start, in order.
+  DUMP_TIMES: "90 180 300"
   # What ends a boot before its window: a guest fault, or the marker of a wall being looked
   # for. Nothing matches and the boot runs the whole BOOT_SECONDS.
   WATCH_PATTERN: guest fault
@@ -149,6 +152,35 @@ jobs:
             --guest-env OS_ACTIVITY_DT_MODE=1 --only SpringBoard,backboardd,launchd \
             --log trap,missing,frames /sbin/launchd > boot-launchd.log 2>&1 &
           boot=$!
+          # Where the processes that would draw stand: at DUMP_TIMES, SIGPWR (30) to the host
+          # process of SpringBoard and of backboardd. Their guest threads log pc, lr, x16 and
+          # the stack frames, so a thread parked in a call says what it waits on.
+          ( set +e
+            dump_guest() {  # $1: the end of the program's path in its posix_spawn line
+              host=$(grep -oE "posix_spawn \S*$1 -> pid [0-9]+ \(host [0-9]+" boot-launchd.log |
+                     tail -1 | grep -oE 'host [0-9]+' | grep -oE '[0-9]+')
+              [ -n "$host" ] || { echo "dump: no host pid for $1"; return 0; }
+              echo "dump: $1 host $host at $(date +%T)"
+              kill -30 "$host" 2>/dev/null || echo "dump: kill -30 $host failed"
+            }
+            dump_backboardd() {  # launchd runs it through xpcproxy: name -> guest pid -> host
+              gpid=$(grep -oE 'com\.apple\.backboardd \[[0-9]+\]' boot-launchd.log | tail -1 |
+                     grep -oE '[0-9]+')
+              [ -n "$gpid" ] || { echo "dump: no backboardd guest pid"; return 0; }
+              host=$(grep -oE "posix_spawn /usr/libexec/xpcproxy -> pid $gpid \(host [0-9]+" boot-launchd.log |
+                     tail -1 | grep -oE 'host [0-9]+' | grep -oE '[0-9]+')
+              [ -n "$host" ] || { echo "dump: no host pid for backboardd ($gpid)"; return 0; }
+              echo "dump: backboardd (pid $gpid) host $host at $(date +%T)"
+              kill -30 "$host" 2>/dev/null || echo "dump: kill -30 $host failed"
+            }
+            start=$SECONDS
+            for t in $DUMP_TIMES; do
+              while [ $((SECONDS - start)) -lt "$t" ]; do sleep 2; done
+              dump_guest SpringBoard
+              dump_backboardd
+              sleep 3
+            done ) &
+          dumper=$!
           # The watchdog: the boot is stopped as soon as WATCH_PATTERN shows in the log (a
           # guest fault, a marker of the wall being looked for), not at the window's end.
           ( tail -F -n +1 boot-launchd.log 2>/dev/null | grep -m1 -E "$WATCH_PATTERN" >/dev/null
@@ -165,7 +197,7 @@ jobs:
             echo "watchdog: a picture with content arrived" ) &
           onscreen=$!
           wait "$boot"; code=$?
-          kill "$shots" "$watch" "$onscreen" 2>/dev/null
+          kill "$shots" "$watch" "$onscreen" "$dumper" 2>/dev/null
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then
             echo "--- hung after these calls ---"
