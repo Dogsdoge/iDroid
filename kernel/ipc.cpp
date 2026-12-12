@@ -1314,6 +1314,8 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
         Msg* m = p.head;
         uint32_t need = msg_size(m) + trailer_size(options);
         if (need > cap) {
+          ILOG(kMissing, "receive too large: need %u cap %u size %u trailer %u bits %#x ndesc %u body %u from %d",
+               need, cap, msg_size(m), trailer_size(options), m->bits, m->ndesc, m->body_len, m->sender_pid);
           if (options & 0x4 /*MACH_RCV_LARGE*/) {
             // The message stays queued. The header gets the size to come back with
             // (trailer included) and, with MACH_RCV_LARGE_IDENTITY, the name of the
