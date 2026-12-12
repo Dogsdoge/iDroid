@@ -1,13 +1,16 @@
-# iPhone X / iOS 16 boot probe (global slide table), on GitHub's runners: ikernel is built on x86 (the NDK's
+# iPhone X / iOS 16 boot probe, on GitHub's runners: ikernel is built on x86 (the NDK's
 # host tools are x86 only), then an arm64 runner installs the 16.7.16 firmware into a root
-# with fwprep and starts launchd with ikernel. No phone, no Xcode: the guest components are
-# not needed to see whether ikernel can carry the 16 userland at all.
+# with fwprep and runs the root's own binaries. No phone, no Xcode.
 name: iOS 16 probe
 
 on:
   workflow_dispatch:
   push:
     branches: [ios16-probe]
+
+concurrency:
+  group: ios16-probe
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -65,68 +68,57 @@ jobs:
         run: |
           chmod 755 build/android/ikernel
           scripts/build-fwprep.sh host
-          build/host/fwprep -h 2>&1 | head -20 || true
-      - name: IPSW (cache)
-        id: ipsw
-        uses: actions/cache@v4
+      # The members are 7.3 GB unpacked; the IPSW is 5.75 GB. Keep the unpacked ones so a
+      # run needs no download and no unzip: the cache is the slow part of every run.
+      - name: Firmware (cache)
+        id: fw
+        uses: actions/cache/restore@v4
         with:
-          path: $IDROID_LOCAL_DIR/fw.ipsw
-          key: ipsw-iphone10_3-16.7.16-20H392
+          path: $IDROID_LOCAL_DIR/firmware
+          key: fw-iphone10_3-16.7.16-20H392
       - name: IPSW (download on a miss)
-        if: steps.ipsw.outputs.cache-hit != 'true'
+        if: steps.fw.outputs.cache-hit != 'true'
         run: |
           time curl -fsSL --retry 5 --retry-all-errors -C - -o "$IDROID_LOCAL_DIR/fw.ipsw" "$IPSW_URL"
           ls -l "$IDROID_LOCAL_DIR/fw.ipsw"
-          sha256sum "$IDROID_LOCAL_DIR/fw.ipsw"
-      # A job that fails at install never saves the cache in its post step: save it here,
-      # where the download is, so the next run restores instead of downloading again.
-      - name: IPSW (save)
-        if: steps.ipsw.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: $IDROID_LOCAL_DIR/fw.ipsw
-          key: ipsw-iphone10_3-16.7.16-20H392
-      - name: Install the firmware
+      - name: Members (unpack on a miss)
+        if: steps.fw.outputs.cache-hit != 'true'
         run: |
-          set -o pipefail
           mkdir -p "$IDROID_LOCAL_DIR/firmware"
-          # fwprep's -local-ipsw reads members in place and needs ZIP Store; the 16.7
-          # members are deflated (the cryptex 2.7 GB is 1.1 GB in the IPSW), so unpack
-          # them first. The app inflates the same way when it downloads (FirmwareDownload).
           for m in Firmware/all_flash/DeviceTree.d22ap.im4p 087-86593-047.dmg 087-86698-044.dmg; do
             unzip -p "$IDROID_LOCAL_DIR/fw.ipsw" "$m" > "$IDROID_LOCAL_DIR/firmware/$(basename "$m")"
           done
+          rm -f "$IDROID_LOCAL_DIR/fw.ipsw"
           ls -l "$IDROID_LOCAL_DIR/firmware"
-          # The 16 images are UDIF .dmg; fwprep decodes UDIF itself (tools/fwprep/udif.go).
+      - name: Firmware (save)
+        if: steps.fw.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: $IDROID_LOCAL_DIR/firmware
+          key: fw-iphone10_3-16.7.16-20H392
+      - name: Install the firmware
+        run: |
           set +e
           build/host/fwprep install -device iPhone10,3 \
             -firmware "$IDROID_LOCAL_DIR/firmware" \
             -root "$IDROID_LOCAL_DIR/root" -ikernel "$PWD/build/android/ikernel" > install.log 2>&1
           echo "install exit $?"
-          grep -v '^progress ' install.log | grep 'rebases' | head -20
-          grep -v '^progress ' install.log | head -30
+          grep -v '^progress ' install.log | grep 'cache ' | head -20
+          grep -v '^progress ' install.log | head -20
           grep -v '^progress ' install.log | tail -20
-          du -sh "$IDROID_LOCAL_DIR/root" || true
+          du -sh "$IDROID_LOCAL_DIR/root" 2>/dev/null
           df -h "$IDROID_LOCAL_DIR"
           exit 0
-      - name: What the root holds
-        run: |
-          set +e
-          ls -l "$IDROID_LOCAL_DIR/root/sbin/launchd" "$IDROID_LOCAL_DIR/root/bin" 2>&1 | head -20
-          ls "$IDROID_LOCAL_DIR/root/usr/bin" 2>/dev/null | head -20
       - name: Boot
         run: |
           set +e
           R="$IDROID_LOCAL_DIR/root"
-          sudo apt-get install -y -q gdb >/dev/null 2>&1
-          echo "=== gdb /bin/df ==="
-          gdb -batch -ex run -ex "bt 25" --args build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /bin/df > gdb.log 2>&1
-          grep -v '^\[.*\] ' gdb.log | tail -45
           for prog in /bin/df /bin/ps /sbin/launchd; do
             echo "=== $prog ==="
             timeout 90 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing "$prog" > "boot$(echo "$prog" | tr / _).log" 2>&1
             echo "exit $?"
-            tail -25 "boot$(echo "$prog" | tr / _).log"
+            grep -v '^\[.*\] ' "boot$(echo "$prog" | tr / _).log" | tail -20
+            grep 'guest fault' "boot$(echo "$prog" | tr / _).log" | tail -3
           done
           exit 0
       - uses: actions/upload-artifact@v7
