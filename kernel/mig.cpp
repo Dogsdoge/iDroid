@@ -9,9 +9,11 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
+#include "identity.h"
 #include "loader.h"
 #include "log.h"
 #include "vm.h"
@@ -80,6 +82,25 @@ class Reply {
     d[9] = 1;            // copy: virtual copy
     d[10] = static_cast<uint8_t>(disposition);
     d[11] = 2;           // MACH_MSG_OOL_PORTS_DESCRIPTOR
+    memcpy(d + 12, &count, 4);
+    put(d, 16);
+    put_ndr();
+    if (len) put(data, len);
+    return finish();
+  }
+
+  // Complex reply with one out-of-line port array whose names the caller holds at `addr`
+  // (MIG's mach_port_array_t out parameter).
+  uint32_t ool_ports_at(uint64_t addr, uint32_t count, uint32_t disposition, const void* data,
+                        uint32_t len) {
+    header(true);
+    uint32_t one = 1;
+    put(&one, 4);
+    uint8_t d[16] = {};
+    memcpy(d, &addr, 8);
+    d[9] = 1;  // virtual copy
+    d[10] = static_cast<uint8_t>(disposition);
+    d[11] = 2;  // MACH_MSG_OOL_PORTS_DESCRIPTOR
     memcpy(d + 12, &count, 4);
     put(d, 16);
     put_ndr();
@@ -401,10 +422,25 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
                                         : vm::protect(arg<uint64_t>(rq, 0), arg<uint64_t>(rq, 8), arg<int32_t>(rq, 20) & 7));
       return 0;
     case gen::MIG_mach_ports_lookup: {
-      // _kernelrpc_mach_ports_lookup3 (same id): three port descriptors
-      uint32_t names[3] = {0, 0, 0}, disp[3] = {MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND};
+      // One id, two shapes: iOS 16's mach_ports_lookup answers with one out-of-line port
+      // array (MIG's mach_port_array_t); the same id on iOS 27 is
+      // _kernelrpc_mach_ports_lookup3, which answers with three port descriptors.
+      uint32_t names[3] = {0, 0, 0};
       for (int k = 0; k < 3; ++k) ipc::registered_get(static_cast<int>(rq.kobj_data), k, &names[k]);
-      n = r.ports(names, disp, 3);
+      if (atoi(identity::get().os_version) < 17) {
+        // The array's names must live in the caller's memory; its message is a header with
+        // no body, so the tail of the buffer it sent from is free until the reply lands.
+        uint8_t* scratch = const_cast<uint8_t*>(rq.body);
+        memcpy(scratch, names, sizeof names);
+        uint32_t cnt = 3, ret = KERN_SUCCESS;
+        uint8_t body[8];
+        memcpy(body, &cnt, 4);
+        memcpy(body + 4, &ret, 4);
+        n = r.ool_ports_at(reinterpret_cast<uint64_t>(scratch), 3, MACH_MSG_TYPE_MOVE_SEND, body, sizeof body);
+      } else {
+        uint32_t disp[3] = {MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND};
+        n = r.ports(names, disp, 3);
+      }
       return 0;
     }
     case gen::MIG_host_get_io_main: {
