@@ -70,6 +70,9 @@ jobs:
             "$GITHUB_WORKSPACE"/gpu/patches/reims-vgpu/*.patch
           git log --oneline -3
 
+      - name: The bundle answers no raster order groups
+        run: python3 "$GITHUB_WORKSPACE/gpu/bundle/no-rog.py" work/src/reims-vgpu/guest/bundle/src/RgfxMetalDevice.mm
+
       - name: Build the bundle (arm64, iOS 16)
         run: |
           set -x
