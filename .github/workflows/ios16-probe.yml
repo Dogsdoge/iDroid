@@ -1,4 +1,4 @@
-# iPhone X / iOS 16 boot probe, on GitHub's runners: ikernel is built on x86 (the NDK's
+# iPhone X / iOS 16 boot probe (global slide table), on GitHub's runners: ikernel is built on x86 (the NDK's
 # host tools are x86 only), then an arm64 runner installs the 16.7.16 firmware into a root
 # with fwprep and starts launchd with ikernel. No phone, no Xcode: the guest components are
 # not needed to see whether ikernel can carry the 16 userland at all.
