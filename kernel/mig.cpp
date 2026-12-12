@@ -428,6 +428,20 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       uint32_t names[3] = {0, 0, 0};
       for (int k = 0; k < 3; ++k) ipc::registered_get(static_cast<int>(rq.kobj_data), k, &names[k]);
       if (atoi(identity::get().os_version) < 17) {
+        // TEMP probe: launchd_cache_loader's __got slot for _mach_ports_lookup is at
+        // 0x1000040f0; dump the stub it resolved to so its reply check can be read.
+        char self_path[256] = {};
+        if (proc::path_of(proc::self_pid(), self_path, sizeof self_path) &&
+            !strcmp(self_path, "/usr/libexec/launchd_cache_loader")) {
+          uint64_t fn = 0;
+          memcpy(&fn, reinterpret_cast<void*>(0x1000040f0ull), 8);
+          ILOG(kMissing, "mpl stub %#llx", (unsigned long long)fn);
+          for (int i = 0; i < 1024; i += 16) {
+            uint32_t w[4];
+            memcpy(w, reinterpret_cast<void*>(fn + i), sizeof w);
+            ILOG(kMissing, "fn %03x: %08x %08x %08x %08x", i, w[0], w[1], w[2], w[3]);
+          }
+        }
         // The array's names must live in the caller's memory; its message is a header with
         // no body, so the tail of the buffer it sent from is free until the reply lands.
         uint8_t* scratch = const_cast<uint8_t*>(rq.body);
