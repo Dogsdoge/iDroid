@@ -863,6 +863,9 @@ struct Connection {
   int node;
   uint32_t type;
   uint32_t* fast_path = nullptr;  // a FastPath client's mapping: u32 size, then the latest event
+  // The framebuffer client's layers: the surface id each one shows, as its selector 6 set
+  // it (iOS 16's way of handing the picture over; iOS 27's sends them in the swap's state).
+  uint32_t layer_surface[8] = {};
 };
 std::vector<Connection> g_conns;
 
@@ -2370,6 +2373,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           oscal[0] = 1;
         } else if (selector == 25 && scalar_out >= 1) {  // GetPowerState
           oscal[0] = g_panel_on;
+        } else if (selector == 6 && scalars.size() >= 2) {
+          // A layer's surface: (layer, surface | 0x80000000, flags), 0x80000000 alone for a
+          // layer with none. iOS 16 hands the picture over this way; the swap that follows
+          // names no surface at all (its state has no ids where iOS 27's has them).
+          const uint32_t layer = static_cast<uint32_t>(scalars[0]);
+          const uint32_t wanted = static_cast<uint32_t>(scalars[1]);
+          if (layer < 8) g_conns[rq.kobj_data].layer_surface[layer] = wanted & 0x7fffffffu;
+          ILOG(kMissing, "framebuffer: layer %u shows surface %u (asked %#x)", layer,
+               layer < 8 ? g_conns[rq.kobj_data].layer_surface[layer] : 0, wanted);
         } else if (selector == 4 && scalar_out >= 1) {  // SwapBegin -> swap id
           static uint32_t swap_id = 0;
           oscal[0] = ++swap_id;
@@ -2404,6 +2416,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           Swap swap;
           swap.id = ids[0];
           for (int l = 1; l <= 4 && !swap.surface; ++l) swap.surface = ids[l];
+          // iOS 16's state has none there (they are pointers, not ids): the layers it set by
+          // selector 6 are what the swap shows.
+          for (uint32_t l = 0; l < 8 && !swap.surface; ++l) swap.surface = cn.layer_surface[l];
           if (inband.size() >= 0x2d0) {
             for (int slot = 0; slot < 5; ++slot) {
               uint32_t ports[2];
