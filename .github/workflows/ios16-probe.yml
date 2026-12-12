@@ -108,7 +108,12 @@ jobs:
           R="$IDROID_LOCAL_DIR/root"
           echo "df start $(date +%T)"
           timeout 20 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /bin/df > boot-df.log 2>&1
-          echo "df exit $? at $(date +%T)"
+          code=$?
+          echo "df exit $code at $(date +%T)"
+          if [ "$code" -eq 124 ]; then
+            echo "--- hung after these calls ---"
+            grep '^\[' boot-df.log | tail -10
+          fi
           grep -v '^\[.*\] ' boot-df.log | tail -15
           grep 'guest fault' boot-df.log | tail -2
           exit 0
