@@ -14,11 +14,14 @@ at all. Written for CI, where there is no app to show the frames.
 """
 import hashlib
 import os
+import signal
 import socket
 import struct
 import sys
 import time
 import zlib
+
+stop = False  # set by SIGTERM/SIGINT: the boot is over, write what came and go
 
 FRAME, POWER = 0x42464449, 0x57504449
 SENSOR_RATE = 0x52534449
@@ -65,6 +68,9 @@ def connect(port, deadline):
 
 
 def main(argv):
+    global stop
+    signal.signal(signal.SIGTERM, lambda *a: globals().__setitem__('stop', True))
+    signal.signal(signal.SIGINT, lambda *a: globals().__setitem__('stop', True))
     if len(argv) < 2:
         sys.exit(__doc__)
     out, seconds = argv[0], float(argv[1])
@@ -107,7 +113,7 @@ def main(argv):
             return None
         return ("frame", (c, a, b, bytes(buf[16:need])), buf[need:])
 
-    while True:
+    while not stop:
         now = time.time()
         if now - start >= seconds:
             break

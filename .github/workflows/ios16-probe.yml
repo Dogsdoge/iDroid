@@ -15,6 +15,12 @@ permissions:
   contents: read
 
 env:
+  # How long the boot may run (a watchdog stops it sooner, see Boot); a probe that needs the
+  # whole ten minutes says so, a wall being looked for does not.
+  BOOT_SECONDS: 600
+  # What ends a boot before its window: a guest fault, or the marker of a wall being looked
+  # for. Nothing matches and the boot runs the whole BOOT_SECONDS.
+  WATCH_PATTERN: guest fault
   NDK_VERSION: 29.0.14206865
   IPSW_URL: https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw
 
@@ -137,12 +143,21 @@ jobs:
           # The panel link: the run has no app to show the frames, so a tool takes pictures
           # of it instead (the first at once, then every change, one saved every 20 s).
           mkdir -p shots
-          python3 tools/panel_shots.py shots 620 --every 20 --max 32 > panel-shots.log 2>&1 &
+          python3 tools/panel_shots.py shots "$BOOT_SECONDS" --every 20 --max 32 > panel-shots.log 2>&1 &
           shots=$!
-          timeout 600 build/android/ikernel --root "$R" --panel-port 27042 \
+          timeout "$BOOT_SECONDS" build/android/ikernel --root "$R" --panel-port 27042 \
             --guest-env OS_ACTIVITY_DT_MODE=1 --only SpringBoard,backboardd,launchd \
-            --log trap,missing,frames /sbin/launchd > boot-launchd.log 2>&1
-          code=$?
+            --log trap,missing,frames /sbin/launchd > boot-launchd.log 2>&1 &
+          boot=$!
+          # The watchdog: the boot is stopped as soon as WATCH_PATTERN shows in the log (a
+          # guest fault, a marker of the wall being looked for), not at the window's end.
+          ( tail -F -n +1 boot-launchd.log 2>/dev/null | grep -m1 -E "$WATCH_PATTERN" >/dev/null
+            sleep 3
+            kill "$boot" "$shots" 2>/dev/null
+            echo "watchdog: \"$WATCH_PATTERN\" seen, stopped the boot" ) &
+          watch=$!
+          wait "$boot"; code=$?
+          kill "$shots" "$watch" 2>/dev/null
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then
             echo "--- hung after these calls ---"
