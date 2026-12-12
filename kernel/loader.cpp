@@ -30,6 +30,28 @@ namespace idroid::loader {
 
 SharedCache g_cache;
 
+// cache_image_at names the dylib whose code holds a guest address, and how far into it the
+// address is: the cache's image table has each image's __TEXT address and its path.
+const char* cache_image_at(uint64_t pc, uint64_t* offset) {
+  if (!g_cache.base) return nullptr;
+  uint32_t images[2];
+  memcpy(images, reinterpret_cast<const void*>(g_cache.base + 0x1c0), sizeof images);
+  if (!images[1] || images[1] > 20000) return nullptr;
+  const char* best = nullptr;
+  uint64_t best_addr = 0;
+  for (uint32_t i = 0; i < images[1]; ++i) {
+    struct { uint64_t address, mod_time, inode; uint32_t path_offset, pad; } info;
+    memcpy(&info, reinterpret_cast<const void*>(g_cache.base + images[0] + i * sizeof info), sizeof info);
+    if (info.address <= pc && info.address >= best_addr) {
+      best_addr = info.address;
+      best = reinterpret_cast<const char*>(g_cache.base + info.path_offset);
+    }
+  }
+  if (!best) return nullptr;
+  if (offset) *offset = pc - best_addr;
+  return best;
+}
+
 namespace {
 
 struct CacheMapping { uint64_t addr, size, file_off; uint32_t max_prot, init_prot; };
@@ -58,52 +80,6 @@ const char* cache_guest_path() {
   static char p[320];
   snprintf(p, sizeof p, "%s/%s", g_cache_dir, g_cache_name);
   return p;
-}
-
-// cache_image_at names the dylib whose code holds a guest address, and how far into it the
-// address is: the cache's image table has each image's __TEXT address and its path.
-const char* cache_image_at(uint64_t pc, uint64_t* offset) {
-  if (!g_cache.base) return nullptr;
-  uint32_t images[2];
-  memcpy(images, reinterpret_cast<const void*>(g_cache.base + 0x1c0), sizeof images);
-  if (!images[1] || images[1] > 20000) return nullptr;
-  const char* best = nullptr;
-  uint64_t best_addr = 0;
-  for (uint32_t i = 0; i < images[1]; ++i) {
-    struct { uint64_t address, mod_time, inode; uint32_t path_offset, pad; } info;
-    memcpy(&info, reinterpret_cast<const void*>(g_cache.base + images[0] + i * sizeof info), sizeof info);
-    if (info.address <= pc && info.address >= best_addr) {
-      best_addr = info.address;
-      best = reinterpret_cast<const char*>(g_cache.base + info.path_offset);
-    }
-  }
-  if (!best) return nullptr;
-  if (offset) *offset = pc - best_addr;
-  return best;
-}
-char g_wr_files[kMaxWrFiles][path::kMax];
-int g_nwr_files = 0;
-WrMap g_wr_maps[kMaxWrMaps];
-int g_nwr_maps = 0;
-vm::Range g_ro_ranges[kMaxRoRanges];
-int g_nro_ranges = 0;
-bool g_cache_ready = false;
-bool g_cache_overflow = false;
-
-template <typename T>
-T rd(const uint8_t* p) {
-  T v;
-  memcpy(&v, p, sizeof v);
-  return v;
-}
-
-bool is_cache_file(const char* name) {
-  const size_t n = strlen(g_cache_name);
-  if (strncmp(name, g_cache_name, n) != 0) return false;
-  const char* dot = strrchr(name, '.');
-  if (!dot) return true;
-  return strcmp(dot, ".atlas") != 0 && strcmp(dot, ".symbols") != 0 &&
-         strcmp(dot, ".map") != 0 && strcmp(dot, ".json") != 0;
 }
 
 int to_host_prot(uint32_t p) {
