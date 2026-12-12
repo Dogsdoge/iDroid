@@ -1,0 +1,89 @@
+# The guest Metal driver (reims-graphics.bundle), built for the iOS 16 branch: arm64, not
+# arm64e, and with iOS 16.0 as its minimum. The iPhone X root's userland is arm64 (A11 has no
+# pointer authentication), so the bundle the iOS 27 branch carries cannot load there. This
+# cross-builds it on a Linux runner: Apple's SDK from theos/sdks, clang and ld64.lld instead
+# of Xcode's xcrun.
+name: iOS 16 guest bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RVG_COMMIT: abc5591f05303feed659d4236edfdef15c03aec7
+  IOS_MIN: "16.0"
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld llvm git
+          clang --version | head -2
+          ld64.lld --version | head -2 || true
+
+      - name: iOS SDK (theos, iPhoneOS16.5)
+        run: |
+          set -e
+          git clone -q --filter=blob:none --sparse https://github.com/theos/sdks sdks
+          cd sdks
+          git sparse-checkout set iPhoneOS16.5.sdk
+          du -sh iPhoneOS16.5.sdk
+          ls iPhoneOS16.5.sdk | head
+          echo "SDK=$PWD/iPhoneOS16.5.sdk" >> "$GITHUB_ENV"
+
+      - name: reims-vgpu at the pinned commit, prepared, with the patches
+        run: |
+          set -e
+          git clone -q https://github.com/steelbrain/reims-vgpu work/src/reims-vgpu
+          cd work/src/reims-vgpu
+          git checkout -q -B idroid "$RVG_COMMIT"
+          bash "$GITHUB_WORKSPACE/gpu/patches/reims-vgpu/prepare.sh" > /dev/null
+          git add -A
+          git -c user.name=iDroid -c user.email=idroid@localhost commit -q -m prepared
+          git -c user.name=iDroid -c user.email=idroid@localhost am -q -3 --keep-cr --whitespace=nowarn \
+            "$GITHUB_WORKSPACE"/gpu/patches/reims-vgpu/*.patch
+          git log --oneline -3
+
+      - name: Build the bundle (arm64, iOS 16)
+        run: |
+          set -x
+          RVG="$GITHUB_WORKSPACE/work/src/reims-vgpu"
+          SRC="$RVG/guest/bundle"
+          COMPAT="$GITHUB_WORKSPACE/gpu/bundle/compat"
+          OBJ="$GITHUB_WORKSPACE/work/bundle/obj"
+          OUT="$GITHUB_WORKSPACE/work/bundle"
+          mkdir -p "$OBJ" "$OUT"
+          TARGET="--target=arm64-apple-ios$IOS_MIN"
+          COMMON="$TARGET -isysroot $SDK -std=c++17 -Os -Wall -Wno-unused-parameter -ferror-limit=0 -I $COMPAT -I $SRC/src -I $RVG/crates/reims-vgpu-graphics/include"
+          OBJC="-fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations -Wno-objc-protocol-method-implementation -include $COMPAT/RgfxIOSPrefix.h -Wno-protocol -Wno-incomplete-implementation -Wno-objc-protocol-property-synthesis"
+          CORE="RgfxObjectModel RgfxCaps RgfxRingWriter RgfxSerializer RgfxEncoder RgfxWireLayout RgfxRegion RgfxReplyReader RgfxLibraryKey RgfxCompletionThread RgfxFunctionConstants RgfxBinaryArchiveFile RgfxAirArguments RgfxKnownPipelines RgfxSlabs RgfxIcbSlotTable RgfxLibraryStream RgfxMetallibWriter RgfxGLLowering RgfxClMode RgfxLog RgfxFilePages RgfxMemoryShadow RgfxFiles RgfxVideoDriver RgfxVideoH264 RgfxVideoH265"
+          fail=0
+          for n in $CORE; do
+            clang++ $COMMON -c "$SRC/src/$n.cpp" -o "$OBJ/$n.o" > "$OBJ/$n.log" 2>&1 || { echo "FAIL $n"; tail -25 "$OBJ/$n.log"; fail=1; }
+          done
+          for src in "$SRC"/src/*.mm; do
+            n=$(basename "${src%.*}")
+            clang++ $COMMON $OBJC -c "$src" -o "$OBJ/$n.o" > "$OBJ/$n.log" 2>&1 || { echo "FAIL $n"; tail -25 "$OBJ/$n.log"; fail=1; }
+          done
+          [ "$fail" = 0 ] || { echo "compile failures above"; exit 1; }
+          B="$OUT/reims-graphics.bundle"
+          rm -rf "$B"; mkdir -p "$B"
+          clang++ $TARGET -isysroot "$SDK" -fuse-ld=lld -fobjc-arc -bundle -undefined dynamic_lookup -framework Metal -framework Foundation -framework IOKit -framework IOSurface -F "$COMPAT" -framework IOGPU "$OBJ"/*.o -o "$B/reims-graphics"
+          WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
+          sed -e 's/MacOSX/iPhoneOS/' "$SRC/Info.plist" > "$B/Info.plist"
+          : > "$B/wire-version-$WIRE"
+          ls -l "$B"
+          python3 tools/macho_summary.py "$B/reims-graphics"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios16-bundle
+          path: work/bundle
+          if-no-files-found: warn
