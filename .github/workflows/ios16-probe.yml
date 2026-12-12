@@ -114,8 +114,18 @@ jobs:
             echo "--- hung after these calls ---"
             grep '^\[' boot-df.log | tail -10
           fi
-          grep -v '^\[.*\] ' boot-df.log | tail -15
+          grep -v '^\[.*\] ' boot-df.log | tail -8
           grep 'guest fault' boot-df.log | tail -2
+          echo "launchd start $(date +%T)"
+          timeout 45 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing /sbin/launchd > boot-launchd.log 2>&1
+          code=$?
+          echo "launchd exit $code at $(date +%T)"
+          if [ "$code" -eq 124 ]; then
+            echo "--- hung after these calls ---"
+            grep '^\[' boot-launchd.log | tail -10
+          fi
+          grep -v '^\[.*\] ' boot-launchd.log | tail -25
+          grep 'guest fault' boot-launchd.log | tail -3
           exit 0
       - uses: actions/upload-artifact@v7
         if: always()
@@ -123,5 +133,6 @@ jobs:
           name: ios16-logs
           path: |
             boot-df.log
+            boot-launchd.log
             install.log
           if-no-files-found: warn
