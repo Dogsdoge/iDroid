@@ -156,8 +156,16 @@ jobs:
             kill "$boot" "$shots" 2>/dev/null
             echo "watchdog: \"$WATCH_PATTERN\" seen, stopped the boot" ) &
           watch=$!
+          # And the other end of it: a run waiting for the screen stops as soon as a picture
+          # that is not all black arrives (tools/panel_shots.py says what each is).
+          ( tail -F -n +1 panel-shots.log 2>/dev/null |
+            grep -m1 -E "lit ((0\.[0-9]*[1-9])|([1-9][0-9]*\.))" >/dev/null
+            sleep 2
+            kill "$boot" "$shots"
+            echo "watchdog: a picture with content arrived" ) &
+          onscreen=$!
           wait "$boot"; code=$?
-          kill "$shots" "$watch" 2>/dev/null
+          kill "$shots" "$watch" "$onscreen" 2>/dev/null
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then
             echo "--- hung after these calls ---"

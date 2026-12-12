@@ -2411,26 +2411,27 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           // Where it names events (its 5 slots of them: the value to wait for at 0x50 and
           // the value to signal at 0x78, 8 bytes each; the two events' ports at 0x2a8 and
           // 0x2bc, 4 bytes each), the swap is shown once those it waits on are there.
-          uint32_t ids[5];
-          memcpy(ids, inband.data() + 0x98, sizeof ids);
           Swap swap;
-          swap.id = ids[0];
-          for (int l = 1; l <= 4 && !swap.surface; ++l) swap.surface = ids[l];
-          // iOS 16's state names them elsewhere: the swap's id at 0x50 and its surface at
-          // 0x54 (its words at 0x98 are pointers). Measured: five swaps in a row named the
-          // five 1125x2436 surfaces the compositor had just made, 0x6c/0x70 their size.
-          if (!swap.surface && inband.size() >= 0x74 && atoi(identity::get().os_version) < 17) {
-            uint32_t id16 = 0, surface16 = 0;
+          if (atoi(identity::get().os_version) < 17 && inband.size() >= 0x74) {
+            // iOS 16's state: the swap's count at 0x50, its surface at 0x54, the picture's
+            // size at 0x6c/0x70. Its words at 0x98 are pointers — read as ids they are a
+            // surface that does not exist (one run named 1, the 1024x768 two-plane buffer
+            // of the other display, and presented nothing).
+            uint32_t id16 = 0, surface16 = 0, w = 0, h = 0;
             memcpy(&id16, inband.data() + 0x50, 4);
             memcpy(&surface16, inband.data() + 0x54, 4);
-            if (!swap.id) swap.id = id16;
-            swap.surface = surface16;
-            uint32_t w = 0, h = 0;
             memcpy(&w, inband.data() + 0x6c, 4);
             memcpy(&h, inband.data() + 0x70, 4);
+            swap.id = id16;
+            swap.surface = surface16;
             ILOG(kMissing, "  SwapEnd iOS 16: swap %u, surface %u, %ux%u", id16, surface16, w, h);
+          } else {
+            uint32_t ids[5];
+            memcpy(ids, inband.data() + 0x98, sizeof ids);
+            swap.id = ids[0];
+            for (int l = 1; l <= 4 && !swap.surface; ++l) swap.surface = ids[l];
           }
-          // And where even that names none, the layers it set by selector 6 are what it shows.
+          // And where the state names none, the layers it set by selector 6 are what it shows.
           for (uint32_t l = 0; l < 8 && !swap.surface; ++l) swap.surface = cn.layer_surface[l];
           if (inband.size() >= 0x2d0) {
             for (int slot = 0; slot < 5; ++slot) {
