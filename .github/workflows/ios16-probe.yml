@@ -134,7 +134,7 @@ jobs:
           grep -v '^\[.*\] ' boot-df.log | tail -8
           grep 'guest fault' boot-df.log | tail -2
           echo "launchd start $(date +%T)"
-          timeout 120 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing,load /sbin/launchd > boot-launchd.log 2>&1
+          timeout 45 build/android/ikernel --root "$R" --panel-port 0 --log trap,missing,load /sbin/launchd > boot-launchd.log 2>&1
           code=$?
           echo "launchd exit $code at $(date +%T)"
           if [ "$code" -eq 124 ]; then

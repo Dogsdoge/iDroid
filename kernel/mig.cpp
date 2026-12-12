@@ -353,6 +353,8 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     case gen::MIG_task_set_special_port_from_user: {
       // (which, special_port: port descriptor, COPY_SEND)
       uint32_t name = rq.nports ? rq.ports[0] : 0;
+      ILOG(kMissing, "set_special_port: size %u nports %u name %#x which %d", rq.size, rq.nports, name,
+           arg<int32_t>(rq, 0));
       ILOG(kLoad, "task_set_special_port task %llu which %d name %#x", (unsigned long long)rq.kobj_data,
            arg<int32_t>(rq, 0), name);
       n = r.simple(ipc::special_port_set(static_cast<int>(rq.kobj_data), arg<int32_t>(rq, 0), name));
