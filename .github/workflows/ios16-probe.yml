@@ -6,6 +6,16 @@ name: iOS 16 probe
 
 on:
   workflow_dispatch:
+    inputs:
+      boot_seconds:
+        description: How long the boot may run (a watchdog can stop it sooner)
+        default: "420"
+      watch_pattern:
+        description: grep -E pattern that ends the boot early
+        default: "guest fault"
+      dump_times:
+        description: Seconds at which to dump SpringBoard and backboardd
+        default: "90 180 300"
 
 concurrency:
   group: ios16-probe
@@ -17,13 +27,15 @@ permissions:
 env:
   # How long the boot may run (a watchdog stops it sooner, see Boot); a probe that needs the
   # whole ten minutes says so, a wall being looked for does not.
-  BOOT_SECONDS: 420
+  # A run that only wants one line of the boot (a selector's shape) gives WATCH_PATTERN that
+  # line and a short window: the watchdog stops the boot three seconds after it appears.
+  BOOT_SECONDS: ${{ github.event.inputs.boot_seconds || '420' }}
   # When to ask the processes that would draw where they stand (SIGPWR; the ikernel logs
   # every guest thread's pc, lr and frames). Seconds from the boot's start, in order.
-  DUMP_TIMES: "90 180 300"
+  DUMP_TIMES: ${{ github.event.inputs.dump_times || '90 180 300' }}
   # What ends a boot before its window: a guest fault, or the marker of a wall being looked
   # for. Nothing matches and the boot runs the whole BOOT_SECONDS.
-  WATCH_PATTERN: guest fault
+  WATCH_PATTERN: ${{ github.event.inputs.watch_pattern || 'guest fault' }}
   NDK_VERSION: 29.0.14206865
   IPSW_URL: https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw
 
