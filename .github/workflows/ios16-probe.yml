@@ -5,8 +5,6 @@ name: iOS 16 probe
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ios16-probe, main]
 
 concurrency:
   group: ios16-probe
