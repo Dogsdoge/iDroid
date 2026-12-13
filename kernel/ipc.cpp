@@ -734,8 +734,14 @@ void enqueue(uint32_t id, Msg* m) {
     static int said = 0;
     if (said++ < 400) {
       const int32_t rp = p.recv_task >= 0 && g->tasks[p.recv_task].used ? g->tasks[p.recv_task].pid : -1;
-      logf("big msg %#x from pid %d -> port %u (receiver pid %d), %u bytes of body, queued %u", m->id,
-           m->sender_pid, id, rp, m->body_len, p.count);
+      char descs[200];
+      int dn = 0;
+      descs[0] = 0;
+      for (uint32_t i = 0; i < m->ndesc && dn < 160; ++i)
+        dn += snprintf(descs + dn, sizeof descs - dn, " %u/%u/%u", m->descs[i].type, m->descs[i].right,
+                       m->descs[i].port);
+      logf("big msg %#x from pid %d -> port %u (receiver pid %d), %u bytes of body, %u desc(s):%s, queued %u",
+           m->id, m->sender_pid, id, rp, m->body_len, m->ndesc, descs, p.count);
     }
   }
   if ((p.count == 64 || p.count == 512) && log_on(Log::kMissing)) {
