@@ -363,6 +363,30 @@ void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& ou
   }
 }
 
+std::atomic<uint32_t>* word(const Local& l, uint64_t off) {
+  return reinterpret_cast<std::atomic<uint32_t>*>(l.addr + off);
+}
+
+int32_t lookup(uint32_t id, std::vector<uint8_t>& out) {
+  Props p;
+  bool in_ram;
+  uint64_t ram_at;
+  {
+    shm::Hold h(g->lock);
+    Surface* s = find(id);
+    if (!s) return kIOReturnNotFound;
+    s->refs++;
+    p = s->p;
+    in_ram = s->in_ram, ram_at = s->ram_at;
+  }
+  Local l;
+  if (!attach(id, p.alloc_size, false, &l, in_ram, ram_at)) { drop_global(id); return kIOReturnNoMemory; }
+  reply(p, id, l, out);
+  return 0;
+}
+
+}  // namespace
+
 // For the framebuffer: the surface the display's picture is drawn into, at the size it asks
 // for: one already made at that size (the window server's own), or a new ARGB one. 0 says
 // none could be made. The DFB the framework fetches is this surface's id.
@@ -404,30 +428,6 @@ uint32_t for_display(uint32_t w, uint32_t h) {
   ILOG(kMissing, "IOSurface %u made for the display: %ux%u ARGB", id, w, h);
   return id;
 }
-
-std::atomic<uint32_t>* word(const Local& l, uint64_t off) {
-  return reinterpret_cast<std::atomic<uint32_t>*>(l.addr + off);
-}
-
-int32_t lookup(uint32_t id, std::vector<uint8_t>& out) {
-  Props p;
-  bool in_ram;
-  uint64_t ram_at;
-  {
-    shm::Hold h(g->lock);
-    Surface* s = find(id);
-    if (!s) return kIOReturnNotFound;
-    s->refs++;
-    p = s->p;
-    in_ram = s->in_ram, ram_at = s->ram_at;
-  }
-  Local l;
-  if (!attach(id, p.alloc_size, false, &l, in_ram, ram_at)) { drop_global(id); return kIOReturnNoMemory; }
-  reply(p, id, l, out);
-  return 0;
-}
-
-}  // namespace
 
 void port_gone(uint32_t id) { drop_global(id); }
 
