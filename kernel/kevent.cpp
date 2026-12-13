@@ -107,8 +107,12 @@ struct Kq {
 };
 
 constexpr int kMaxKnotes = 16384;
-constexpr int kMaxKqs = 4096;
-constexpr int kWlHash = 8192;  // power of 2, >= 2 * kMaxKqs
+// A workloop is what libdispatch runs a queue's blocks on: on a phone XNU makes as many as
+// the processes ask for, and a system whose queues are each given one asks for thousands
+// (measured: 4096 ran out while the window server was starting, and every queue that found
+// none never ran). Four times as many, and the hash follows it.
+constexpr int kMaxKqs = 16384;
+constexpr int kWlHash = 32768;  // power of 2, >= 2 * kMaxKqs
 constexpr uint32_t NOTE_WL_THREAD_REQUEST = 0x1, NOTE_WL_SYNC_WAIT = 0x4, NOTE_WL_SYNC_WAKE = 0x8,
                    NOTE_WL_END_OWNERSHIP = 0x20, NOTE_WL_DISCOVER_OWNER = 0x80,
                    NOTE_WL_IGNORE_ESTALE = 0x100, NOTE_WL_DISCOVER_INTERMEDIATE = 0x200;
@@ -1063,7 +1067,26 @@ int find_workloop(uint64_t id, bool create) {
       return i;
     }
   }
-  ILOG(kMissing, "out of kqueues: %d workloops are all in use", kMaxKqs);
+  {
+    // Which kind of workloop filled the table: one with events on it, one kqueue_workloop_ctl
+    // still holds, one a thread is servicing or asked for. (The pid says which process asked.)
+    static int said = 0;
+    if (said++ < 8) {
+      int used = 0, with_events = 0, held = 0, busy = 0, idle = 0;
+      for (int i = 0; i < g_kq_end; ++i) {
+        const Kq& q = g_kqs[i];
+        if (!q.used) continue;
+        ++used;
+        if (q.knote_head) ++with_events;
+        if (q.held) ++held;
+        if (q.servicing || q.requested || q.owner) ++busy;
+        if (!q.knote_head && !q.held && !q.servicing && !q.requested && !q.owner) ++idle;
+      }
+      logf("ikernel: out of kqueues: %d slots, %d used, %d with events, %d held, %d busy, %d idle "
+           "(pid %d)",
+           kMaxKqs, used, with_events, held, busy, idle, static_cast<int>(getpid()));
+    }
+  }
   return -1;
 }
 
