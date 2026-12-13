@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Two lines that say whether the decoder makes a texture over the display's IOSurface and
-whether a present finds one: the guest's Metal creates the texture, and the present names it.
+"""Lines that say where a present is refused: whether the display has its present state at
+all (the decoder answers invalid without one), and whether a live texture lies over the
+surface the present names.
 
   gpu/host/surface-probe.py REPO_ROOT/work/src/reims-vgpu
 """
@@ -14,12 +15,9 @@ a = """            RGFX_CMD_TEXTURE_FROM_IOSURFACE => {
                 let Some(m) = read::<RgfxTextureFromIOSurface>(message) else {"""
 b = """            RGFX_CMD_TEXTURE_FROM_IOSURFACE => {
                 if let Some(named) = read::<RgfxTextureFromIOSurface>(message) {
-                    log::warn!(
-                        target: "reims_vgpu::graphics",
+                    eprintln!(
                         "surface-probe: a texture over surface {} (plane {}, buffer {:#x})",
-                        named.iosurface_id,
-                        named.plane,
-                        named.buffer_obj_id
+                        named.iosurface_id, named.plane, named.buffer_obj_id
                     );
                 }
                 let Some(m) = read::<RgfxTextureFromIOSurface>(message) else {"""
@@ -30,10 +28,28 @@ open(path, "w").write(s)
 
 path = root + "/crates/reims-vgpu/src/graphics.rs"
 s = open(path).read()
+a = """        let (Some(presented), Some(staging)) =
+            (self.presented.get(display), self.colors.get(display))
+        else {
+            answer.answer(RGFX_STATUS_INVALID_ARGUMENT);
+            return;
+        };"""
+b = """        let (Some(presented), Some(staging)) =
+            (self.presented.get(display), self.colors.get(display))
+        else {
+            eprintln!(
+                "surface-probe: present of surface {} on display {}: the display has no present state",
+                iosurface_id, display
+            );
+            answer.answer(RGFX_STATUS_INVALID_ARGUMENT);
+            return;
+        };"""
+if s.count(a) != 1:
+    raise SystemExit("surface-probe: the display's state is not where it was")
+s = s.replace(a, b)
 a = "        let found = decoder.surface_present(iosurface_id);"
 b = a + """
-        log::warn!(
-            target: "reims_vgpu::graphics",
+        eprintln!(
             "surface-probe: present of surface {}: a live texture over it: {}",
             iosurface_id,
             found.is_some()
