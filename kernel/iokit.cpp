@@ -1017,6 +1017,12 @@ std::atomic<bool> g_front_on_host{false};
 // reads the surface no more.
 void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* copied = nullptr) {
   if (copied) *copied = false;
+  {
+    static int asked = 0;
+    if (asked++ < 8)
+      logf("ikernel: framebuffer: present swap %u, surface %u, by host %d", swap_id, surface_id,
+           by_host ? 1 : 0);
+  }
   if (surface_id != g_front.id) {
     iosurface::Props lay;
     void* base = nullptr;
@@ -1146,6 +1152,8 @@ void* show_swaps(void*) {
       g_swaps.pop_front();
     }
     if (swap.blank) {
+      static int blanks = 0;
+      if (blanks++ < 8) logf("ikernel: framebuffer: the panel is off, no surface shown");
       // The GPU's host shows the surface no longer, so the compositor may let go of it.
       if (g_front_on_host.exchange(false)) gpu::present_surface(0);
       continue;
@@ -1199,7 +1207,16 @@ void swap_end(Swap swap) {
     // No thread of this process shows swaps (yet, or it was a fork's parent's).
     if (swap.waits.empty() && swap.signals.empty()) {
       hold.unlock();
-      if (swap.surface) present(swap.id, swap.surface);
+      // iOS 16's state (1132 bytes) names no events: nothing to wait on, and the surface it
+      // names is the picture. Shown through the GPU's host, as a compositor's swaps are: the
+      // surface's memory holds no pixel the GPU drew, so a copy of it is black.
+      if (swap.surface) {
+        static int shown_at_once = 0;
+        if (shown_at_once++ < 8)
+          logf("ikernel: framebuffer: swap %u shown at once, surface %u, no events", swap.id,
+               swap.surface);
+        present(swap.id, swap.surface, true);
+      }
       return;
     }
     g_swaps.clear();
