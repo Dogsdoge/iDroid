@@ -1334,6 +1334,12 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
                need, cap, msg_size(m), trailer_size(options), m->bits, m->ndesc, m->body_len,
                m->sender_pid, static_cast<int>(getpid()), id, m->id,
                static_cast<unsigned long long>(options));
+          if (m->body && m->body_len) {
+            char hex[3 * 25] = {};
+            uint32_t n = m->body_len < 24 ? m->body_len : 24;
+            for (uint32_t k = 0; k < n; ++k) snprintf(hex + 3 * k, 4, "%02x ", m->body[k]);
+            logf("  its body: %s", hex);
+          }
           if (options & 0x4 /*MACH_RCV_LARGE*/) {
             // A message no receiver fits, tried again and again: one that came to a port
             // that is not its own (a stale one, a name reused) stands at the head of the
