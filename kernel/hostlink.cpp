@@ -298,7 +298,18 @@ void* serve_client(void* arg) {
     scanned_at = now_ms();
     uint32_t w = 0, h = 0;
     uint64_t hash = scan(&out, &w, &h);
-    if (!hash || hash == sent_hash) continue;  // nothing to show, or the same picture again
+    // What the panel link has to send, and why it sends nothing: no picture in the framebuffer,
+    // or the one it sent last still. Said on stderr, so ikernel.log has it without --log.
+    static int scanned_none = 0, scanned_same = 0;
+    if (!hash) {
+      if (scanned_none++ < 5) fprintf(stderr, "ikernel: panel: scan found no picture\n");
+      continue;
+    }
+    if (hash == sent_hash) {
+      if (scanned_same++ < 5) fprintf(stderr, "ikernel: panel: the same picture again\n");
+      continue;
+    }
+    fprintf(stderr, "ikernel: panel: frame %ux%u, %zu bytes\n", w, h, out.size());
     sent_hash = hash;
     hdr[0] = kFrameMagic;
     hdr[1] = w;
