@@ -728,6 +728,16 @@ void enqueue(uint32_t id, Msg* m) {
   else p.head = m;
   p.tail = m;
   ++p.count;
+  // A message of the window server's own range (0x40xxxxxx: QuartzCore's): who it goes to and
+  // who takes it says whether the layer tree ever reaches the render server.
+  if ((m->id & 0xff000000u) == 0x40000000u) {
+    static int said = 0;
+    if (said++ < 400) {
+      const int32_t rp = p.recv_task >= 0 && g->tasks[p.recv_task].used ? g->tasks[p.recv_task].pid : -1;
+      logf("CA msg %#x from pid %d -> port %u (receiver pid %d), queued %u", m->id, m->sender_pid, id, rp,
+           p.count);
+    }
+  }
   if ((p.count == 64 || p.count == 512) && log_on(Log::kMissing)) {
     int32_t rp = p.recv_task >= 0 && g->tasks[p.recv_task].used ? g->tasks[p.recv_task].pid : -1;
     logf("ikernel: port %u backlog %u (receiver pid %d task %d, hook task %d, in %u sets, last id %#x)", id, p.count, rp,
@@ -1405,6 +1415,11 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
                  cap, meta.size, m->id);
         }
         got = m;
+        if ((m->id & 0xff000000u) == 0x40000000u) {
+          static int said = 0;
+          if (said++ < 400)
+            logf("CA msg %#x taken by pid %d on port %u", m->id, g->tasks[g_task].pid, id);
+        }
       } else {
         if (!waitp.alive && !e->pset) return MACH_RCV_PORT_DIED;
         if (timeout_ms == 0) return MACH_RCV_TIMED_OUT;
