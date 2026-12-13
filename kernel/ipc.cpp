@@ -2436,6 +2436,18 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
           send_err = copyin_msg(buf, a.send_size, a.bits, a.local, a.id, &m, &deallocs);
           if (!send_err) {
             m->dest_right = right == R_RECEIVE ? R_SEND : right;
+            // An XPC message ("CPX@": the wire's magic in this firmware) says where it goes and
+            // whose port that is: the receiver that cannot fit it names the same port.
+            if (a.send_size >= 100 && a.send_size <= 132 && buf[24] == 'C' && buf[25] == 'P' &&
+                buf[26] == 'X') {
+              static int said = 0;
+              if (said++ < 40) {
+                Port& dp = g->ports[dest_id];
+                logf("ikernel: CPX send: pid %d -> name %#x port %u (receiver pid %d), %u bytes, local %#x",
+                     g->tasks[g_task].pid, a.remote, dest_id,
+                     dp.recv_task >= 0 ? g->tasks[dp.recv_task].pid : -1, a.send_size, a.local);
+              }
+            }
             enqueue(dest_id, m);
           }
         }
