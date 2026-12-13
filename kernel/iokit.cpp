@@ -2414,9 +2414,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           // The display's framebuffer: the surface its picture is drawn into, as an
           // IOSurface id (the framework hands it to IOSurface.framework next). Zero, which is
           // what it was, says there is none, and the renderer then draws nothing.
-          const uint32_t w = static_cast<uint32_t>(scalars[0]);
-          const uint32_t h = static_cast<uint32_t>(scalars[1]);
-          oscal[0] = (w && h && w <= 8192 && h <= 8192) ? iosurface::for_display(w, h) : 0;
+          uint32_t w = static_cast<uint32_t>(scalars[0]);
+          uint32_t h = static_cast<uint32_t>(scalars[1]);
+          // The framework asks for the size its display object holds, and that is zero until
+          // something sets it: the panel's own size is what it means.
+          if (!w || !h) {
+            w = kPanelWidth;
+            h = kPanelHeight;
+          }
+          oscal[0] = (w <= 8192 && h <= 8192) ? iosurface::for_display(w, h) : 0;
           ILOG(kMissing, "framebuffer: the DFB asked for is %ux%u -> surface %u", w, h,
                static_cast<uint32_t>(oscal[0]));
         } else if (selector == 8 && scalar_out >= 2) {  // GetDisplaySize
