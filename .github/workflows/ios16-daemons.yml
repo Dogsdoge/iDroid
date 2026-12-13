@@ -63,7 +63,14 @@ jobs:
           cd sdks
           git sparse-checkout set iPhoneOS27.2.sdk
       - name: iOS SDK (path)
-        run: echo "SDK=$GITHUB_WORKSPACE/sdks/iPhoneOS27.2.sdk" >> "$GITHUB_ENV"
+        run: |
+          set -e
+          # The SDK's tbd stubs name the arm64e.x1 ABI, which ld64.lld 20 does not know: it
+          # refuses the whole stub (and libSystem with it). arm64e is what they mean here.
+          n=$(grep -rl "arm64e\.x1" "$GITHUB_WORKSPACE/sdks/iPhoneOS27.2.sdk" 2>/dev/null | wc -l)
+          echo "tbd files naming arm64e.x1: $n"
+          grep -rl "arm64e\.x1" "$GITHUB_WORKSPACE/sdks/iPhoneOS27.2.sdk" 2>/dev/null | xargs -r sed -i 's/arm64e\.x1/arm64e/g'
+          echo "SDK=$GITHUB_WORKSPACE/sdks/iPhoneOS27.2.sdk" >> "$GITHUB_ENV"
 
       - name: Build (arm64, iOS 16)
         run: |
