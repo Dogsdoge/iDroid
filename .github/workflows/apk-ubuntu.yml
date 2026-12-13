@@ -113,6 +113,34 @@ jobs:
           ls -l build/camera build/guest-audio build/guest-installer build/guest-dns \
                 build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/gpu/driver
 
+      # The iOS 16 branch's daemons, built arm64 by ios16-daemons.yml: the official ones are
+      # arm64e, and a phone with no pointer authentication cannot fix their pointers up, so
+      # they die under dyld before the installer can say the Home Screen is up.
+      - name: Guest daemons (ios16, arm64)
+        if: github.event.inputs.guest_bundle == 'ios16'
+        run: |
+          set -e
+          T="${{ github.token }}"
+          run=$(curl -s -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ios16-daemons.yml/runs?status=success&per_page=1" |
+            python3 -c "import json,sys
+          runs=json.load(sys.stdin).get('workflow_runs',[])
+          print(runs[0]['id'] if runs else '')")
+          [ -n "$run" ] || { echo 'no successful ios16-daemons run'; exit 1; }
+          id=$(curl -s -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/runs/$run/artifacts" |
+            python3 -c "import json,sys
+          arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='ios16-daemons' and not a['expired']]
+          print(arts[0]['id'] if arts else '')")
+          url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $T" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip")
+          curl -sL -o daemons.zip "$url"
+          rm -rf /tmp/daemons && mkdir -p /tmp/daemons
+          unzip -q -o daemons.zip -d /tmp/daemons
+          cp /tmp/daemons/idroid-installd build/guest-installer/
+          cp /tmp/daemons/idroid-dns build/guest-dns/
+          file build/guest-installer/idroid-installd build/guest-dns/idroid-dns
+
       # The host built here (gpu-host.yml): metal2vulkan without its refusal of a raster
       # order group, which QuartzCore's iOS 16 inplace_copy_lph names.
       - name: GPU host (ours, relaxed raster order groups)

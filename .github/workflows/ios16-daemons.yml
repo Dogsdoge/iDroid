@@ -1,0 +1,92 @@
+# The guest daemons the iOS 16 branch runs: the app installer (guest/installer) and the DNS
+# helper (guest/dns), built arm64 with iOS 16.0 as their minimum.
+#
+# The official APK's are arm64e: their chained fixups and PAC leave pointers dyld cannot
+# produce on this phone (the SoC has no pointer authentication: /proc/cpuinfo has no pauth),
+# so idroid-installd and idroid-dns die with SIGILL under dyld's lazy binding, on every
+# spawn, and the first boot never completes (the installer is what writes
+# /private/var/idroid/home-ready). Cross-built here, like the Metal bundle.
+name: iOS 16 guest daemons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IOS_MIN: "16.0"
+
+jobs:
+  daemons:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain (clang 20, ld64.lld, ldid)
+        run: |
+          set -e
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/llvm.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm-20.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-20 lld-20 git
+          sudo ln -sf /usr/lib/llvm-20/bin/ld64.lld /usr/local/bin/ld64.lld
+          clang-20 --version | head -1
+
+      # ldid signs ad hoc and, given a plist, carries entitlements: ikernel reads them from the
+      # signature and verifies nothing (guest/installer/entitlements.plist says so).
+      - name: ldid
+        run: |
+          set -e
+          if ! command -v ldid >/dev/null; then
+            sudo apt-get install -y -q ldid || sudo apt-get install -y -q libplist-utils cmake libssl-dev libplist-dev
+          fi
+          command -v ldid || (
+            git clone -q --depth 1 https://github.com/ProcursusTeam/ldid /tmp/ldid &&
+            make -C /tmp/ldid -j"$(nproc)" &&
+            sudo install -m755 /tmp/ldid/ldid /usr/local/bin/ldid
+          )
+          ldid -h 2>&1 | head -1 || true
+
+      - name: iOS SDK (xybp888, iPhoneOS27.2), cached
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: sdks
+          key: ios-sdk-27.2-v1
+      - name: iOS SDK (fetch on a miss)
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          git clone -q --filter=blob:none --sparse https://github.com/xybp888/iOS-SDKs sdks
+          cd sdks
+          git sparse-checkout set iPhoneOS27.2.sdk
+      - name: iOS SDK (path)
+        run: echo "SDK=$GITHUB_WORKSPACE/sdks/iPhoneOS27.2.sdk" >> "$GITHUB_ENV"
+
+      - name: Build (arm64, iOS 16)
+        run: |
+          set -eux
+          OUT=build/guest-daemons
+          mkdir -p "$OUT"
+          FLAGS="-target arm64-apple-ios$IOS_MIN -isysroot $SDK -O1 -Wall -fuse-ld=ld64.lld
+                 -Wl,-platform_version,ios,$IOS_MIN,$IOS_MIN"
+          clang-20 $FLAGS guest/dns/idroid-dns.c -o "$OUT/idroid-dns"
+          clang-20 $FLAGS -fobjc-arc -fblocks -framework Foundation \
+            guest/installer/idroid-installd.m -o "$OUT/idroid-installd"
+          file "$OUT"/*
+          otool -hv "$OUT/idroid-dns" 2>/dev/null || llvm-objdump --macho --private-headers "$OUT/idroid-dns" | head -20
+
+      - name: Sign (ad hoc, the installer carries its entitlements)
+        run: |
+          set -eux
+          ldid -Sguest/installer/entitlements.plist build/guest-daemons/idroid-installd
+          ldid -S build/guest-daemons/idroid-dns
+          ldid -e build/guest-daemons/idroid-installd | head -20
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios16-daemons
+          path: build/guest-daemons
+          if-no-files-found: error
