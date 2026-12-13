@@ -732,7 +732,7 @@ void enqueue(uint32_t id, Msg* m) {
   // who takes it says whether the layer tree ever reaches the render server.
   // A message of the window server's own numbering (0x4000xxxx and above, which XPC's
   // check-ins at 0x40000000 do not share): what a submit looks like on the wire.
-  const bool ws_msg = m->id > 0x40000000u && m->id < 0x41000000u;
+  const bool ws_msg = (m->bits const bool ws_msg = (m->bits & 0x80000000u) != 0;  // complex: it carries descriptors 0x80000000u) != 0;  // complex: it carries descriptors
   if (24u + m->body_len >= 1024 || ws_msg) {
     static int said = 0;
     if (said++ < (ws_msg ? 260 : 400)) {
