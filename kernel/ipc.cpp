@@ -730,12 +730,12 @@ void enqueue(uint32_t id, Msg* m) {
   ++p.count;
   // A message of the window server's own range (0x40xxxxxx: QuartzCore's): who it goes to and
   // who takes it says whether the layer tree ever reaches the render server.
-  if ((m->id & 0xff000000u) == 0x40000000u) {
+  if (msg_size(m) >= 1024) {
     static int said = 0;
     if (said++ < 400) {
       const int32_t rp = p.recv_task >= 0 && g->tasks[p.recv_task].used ? g->tasks[p.recv_task].pid : -1;
-      logf("CA msg %#x from pid %d -> port %u (receiver pid %d), queued %u", m->id, m->sender_pid, id, rp,
-           p.count);
+      logf("big msg %#x from pid %d -> port %u (receiver pid %d), %u bytes, queued %u", m->id, m->sender_pid,
+           id, rp, msg_size(m), p.count);
     }
   }
   if ((p.count == 64 || p.count == 512) && log_on(Log::kMissing)) {
@@ -1415,10 +1415,11 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
                  cap, meta.size, m->id);
         }
         got = m;
-        if ((m->id & 0xff000000u) == 0x40000000u) {
+        if (msg_size(m) >= 1024) {
           static int said = 0;
           if (said++ < 400)
-            logf("CA msg %#x taken by pid %d on port %u", m->id, g->tasks[g_task].pid, id);
+            logf("big msg %#x taken by pid %d on port %u, %u bytes", m->id, g->tasks[g_task].pid, id,
+                 msg_size(m));
         }
       } else {
         if (!waitp.alive && !e->pset) return MACH_RCV_PORT_DIED;
