@@ -1039,6 +1039,15 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
       if (d.type == 0) {
         uint32_t name;
         memcpy(&name, p, 4);
+        // The port a message carries: whose right it is and what the sender called it. A
+        // service hands launchd its service port this way; the port launchd then writes to
+        // says whether that was the port it meant.
+        {
+          static int said = 0;
+          if (said++ < 60)
+            logf("desc port: pid %d name %#x disp %#x (msg %u bytes, id %u)", g->tasks[g_task].pid,
+                 name, p[10], size, id);
+        }
         if (!copyin(name, p[10], &d.port, &d.right)) {
           m->ndesc = i;
           destroy_msg(m);
