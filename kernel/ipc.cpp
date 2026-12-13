@@ -730,9 +730,12 @@ void enqueue(uint32_t id, Msg* m) {
   ++p.count;
   // A message of the window server's own range (0x40xxxxxx: QuartzCore's): who it goes to and
   // who takes it says whether the layer tree ever reaches the render server.
-  if (24u + m->body_len >= 1024) {
+  // A message of the window server's own numbering (0x4000xxxx and above, which XPC's
+  // check-ins at 0x40000000 do not share): what a submit looks like on the wire.
+  const bool ws_msg = m->id > 0x40000000u && m->id < 0x41000000u;
+  if (24u + m->body_len >= 1024 || ws_msg) {
     static int said = 0;
-    if (said++ < 400) {
+    if (said++ < (ws_msg ? 260 : 400)) {
       const int32_t rp = p.recv_task >= 0 && g->tasks[p.recv_task].used ? g->tasks[p.recv_task].pid : -1;
       char descs[200];
       int dn = 0;
