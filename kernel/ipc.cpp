@@ -1388,6 +1388,14 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
         --p.count;
         meta = prepare_copyout_msg(m, id);
         *out_size = meta.size;
+        {
+          // Which ports do carry their messages: a port whose receiver asks for too little
+          // may still have another thread that takes them with a buffer that fits.
+          static int said = 0;
+          if (said++ < 60)
+            logf("receive ok: pid %d port %u cap %u size %u (msg %u)", g->tasks[g_task].pid, id,
+                 cap, meta.size, m->id);
+        }
         got = m;
       } else {
         if (!waitp.alive && !e->pset) return MACH_RCV_PORT_DIED;
