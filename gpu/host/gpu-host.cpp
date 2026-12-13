@@ -2033,6 +2033,14 @@ class Host {
       }
       if (whole) {
         const std::vector<uint8_t>& record = *rec_ptr;
+        {
+          // Which clients post command buffers at all: a client none of whose buffers ever
+          // arrive draws nothing, and its name says which of the renderers it is.
+          static int said = 0;
+          if (said++ < 60)
+            say("a command buffer from %s: %zu bytes, seqno %llu", c.name.c_str(), record.size(),
+                (unsigned long long)seqno);
+        }
         ++c.posted_buffers;
         c.posted_bytes += record.size();
         std::string text;  // --trace: its encoders, and each render pass's first colour and draws
