@@ -115,6 +115,7 @@ int main(int argc, char** argv) {
       probe_add(addr, hits, reg, off, off2);
     }
     else if (!strcmp(argv[i], "--pid") && i + 1 < argc) first_pid = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--brk-unwind")) signals_brk_unwind(true);
     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--battery-socket") && i + 1 < argc) battery_socket = argv[++i];
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {

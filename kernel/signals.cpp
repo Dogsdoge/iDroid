@@ -326,6 +326,37 @@ ThreadHost* current_thread() {
   return th->magic == ThreadHost::kMagic ? th : nullptr;
 }
 
+// --brk-unwind: a diagnostic for a guest's assert - CoreFoundation's HALT, whose bodies are
+// `... str x9, [x8, #0x8b0]; brk #1` - where the frame the assert was called in is unwound and
+// its caller goes on with the registers it had (x0 untouched: a CFRetain of nothing answers
+// nothing). A process that would die shows how far past its assert it gets. Never a fix: the
+// data its assert refused to keep is kept anyway.
+bool g_brk_unwind = false;
+std::atomic<int> g_brk_unwound{0};
+
+void signals_brk_unwind(bool on) { g_brk_unwind = on; }
+
+bool ignore_assert_brk(ucontext_t* uc) {
+  uint64_t pc = uc->uc_mcontext.pc;
+  uint32_t insn = 0;
+  if (!vm::in_guest(pc)) return false;
+  memcpy(&insn, reinterpret_cast<void*>(pc), 4);
+  if (insn != 0xD4200020) return false;  // brk #1: the assert's
+  uint64_t fp = uc->uc_mcontext.regs[29];
+  if (!vm::in_guest(fp) || (fp & 7)) return false;
+  uint64_t next = reinterpret_cast<uint64_t*>(fp)[0], ret = reinterpret_cast<uint64_t*>(fp)[1];
+  if (!vm::in_guest(ret) || !next) return false;
+  if (g_brk_unwound.fetch_add(1) >= 400) return false;  // that many: let it die
+  static int said = 0;
+  if (said++ < 8)
+    logf("ikernel: brk ignored (pid %d): %#llx -> %#llx", static_cast<int>(getpid()),
+         (unsigned long long)pc, (unsigned long long)ret);
+  uc->uc_mcontext.pc = ret & ~3ull;
+  uc->uc_mcontext.sp = fp + 16;
+  uc->uc_mcontext.regs[29] = next;
+  return true;
+}
+
 void log_guest_frames(uint64_t fp) {
   // Frame-pointer walk through guest frames, each return address with the shared cache
   // image it falls in (when it does).
@@ -654,6 +685,7 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
       break;
     case SIGTRAP:
       if (probe_hit(uc)) return;
+      if (g_brk_unwind && ignore_assert_brk(uc)) return;
       crash_report(sig, si, uc, "breakpoint (brk)");
       break;
     default:
