@@ -741,6 +741,14 @@ void enqueue(uint32_t id, Msg* m) {
 void kill_port(uint32_t id, bool wake_self) {
   Port& p = g->ports[id];
   if (!p.used || !p.alive) return;
+  if (p.kind == Kind::kKobj && p.kobj == mig::Kobj::kSemaphore) {
+    // A waiter libdispatch keeps on the main thread dies with it (measured: SpringBoard's
+    // main thread got KERN_TERMINATED from semaphore_wait and crashed in libdispatch).
+    static int said = 0;
+    if (said++ < 12)
+      logf("ikernel: semaphore port %u dies: its task %d, killed by pid %d", id,
+           p.owner_task >= 0 ? g->tasks[p.owner_task].pid : -1, static_cast<int>(getpid()));
+  }
   if (p.owner_task >= 0) owner_unlink(id);
   if (log_on(Log::kMissing) && p.srights > 1 && !p.pd_notify && p.recv_task >= 0) {
     logf("ikernel: port %u dies with %d send rights (receiver pid %d)", id, p.srights,
@@ -1850,7 +1858,16 @@ uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns) {
     {
       IpcHold h;
       p = semaphore_port(name);
-      if (!p) return waited ? 37 /*KERN_TERMINATED*/ : not_a_semaphore(name);
+      if (!p) {
+        if (waited) {
+          static int said = 0;
+          if (said++ < 12)
+            logf("ikernel: semaphore %u died while pid %d waited on it", name,
+                 static_cast<int>(getpid()));
+          return 37;  // KERN_TERMINATED
+        }
+        return not_a_semaphore(name);
+      }
       if (waited && p->seqno != gen) return 0;
       if (p->kobj_data) {
         --p->kobj_data;
