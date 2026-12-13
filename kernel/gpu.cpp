@@ -745,7 +745,13 @@ void event_signal(uint64_t name, uint64_t value) { display_call(gpulink::kEventS
 
 bool present_surface(uint32_t surface, bool* copied) {
   uint64_t out = 0;
-  const bool shown = display_call(gpulink::kPresent, {surface}, &out) == 0;
+  const int32_t r = display_call(gpulink::kPresent, {surface}, &out);
+  const bool shown = r == 0;
+  {
+    static int said = 0;
+    if (said++ < 8) logf("ikernel: gpu: present_surface(%u) -> %d (out %llu)", surface, r,
+                         (unsigned long long)out);
+  }
   if (copied) *copied = shown && out == 1;
   return shown;
 }

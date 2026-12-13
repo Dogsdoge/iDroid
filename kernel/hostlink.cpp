@@ -302,14 +302,14 @@ void* serve_client(void* arg) {
     // or the one it sent last still. Said on stderr, so ikernel.log has it without --log.
     static int scanned_none = 0, scanned_same = 0;
     if (!hash) {
-      if (scanned_none++ < 5) fprintf(stderr, "ikernel: panel: scan found no picture\n");
+      if (scanned_none++ < 5) logf("ikernel: panel: scan found no picture");
       continue;
     }
     if (hash == sent_hash) {
-      if (scanned_same++ < 5) fprintf(stderr, "ikernel: panel: the same picture again\n");
+      if (scanned_same++ < 5) logf("ikernel: panel: the same picture again");
       continue;
     }
-    fprintf(stderr, "ikernel: panel: frame %ux%u, %zu bytes\n", w, h, out.size());
+    logf("ikernel: panel: frame %ux%u, %zu bytes", w, h, out.size());
     sent_hash = hash;
     hdr[0] = kFrameMagic;
     hdr[1] = w;

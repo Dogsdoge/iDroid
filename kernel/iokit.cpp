@@ -2391,7 +2391,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           {
             // Whether the compositor asks for a swap at all: said on stderr, without --log.
             static int swapped = 0;
-            if (swapped++ < 8) fprintf(stderr, "ikernel: framebuffer: SwapEnd #%d, %zu bytes\n", swapped, inband.size());
+            if (swapped++ < 8) logf("ikernel: framebuffer: SwapEnd #%d, %zu bytes", swapped, inband.size());
           }
           if (log_on(Log::kMissing)) {
             // The whole state, every word: the layout iOS 16 sends is not the one iOS 27
