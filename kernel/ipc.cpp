@@ -1367,7 +1367,9 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
             // (trailer included) and, with MACH_RCV_LARGE_IDENTITY, the name of the
             // port it waits on: a receiver on a port set retries on that port.
             if (cap >= 8) memcpy(buf + 4, &need, 4);
-            if ((options & 0x8) && cap >= 16) {
+            // The identity bit: 0x8 is MACH_RCV_LARGE_IDENTITY in the 32-bit options, and the
+            // 64-bit ones this firmware's libxpc passes set 0x200 for it (measured).
+            if ((options & 0x208) && cap >= 16) {
               uint32_t idx = rev(g_task)[id];
               uint32_t on = idx ? name_of(idx) : 0;
               memcpy(buf + 12, &on, 4);
