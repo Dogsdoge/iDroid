@@ -2281,6 +2281,14 @@ class Host {
                         gpulink::Reply& rp, Gone gone) {
     const uint64_t size = in[2], ram_offset = in[6], length = in[7];
     const uint32_t surface = static_cast<uint32_t>(in[4]);
+    {
+      static int asked = 0;
+      if (asked++ < 12)
+        say("surface %u: a block was asked by context %u (%llu bytes, in place %llu, cached %llu, "
+            "RAM %#llx+%llx)",
+            surface, c.context, (unsigned long long)size, (unsigned long long)in[3],
+            (unsigned long long)in[5], (unsigned long long)ram_offset, (unsigned long long)length);
+    }
     // Cached alone: this device lays no texture over a surface's pages (rt), and refuses a
     // block that is not.
     if (!surfaces_in_place_ || in[3] != 1 || in[5] == 0 || !surface) return kIOReturnUnsupported;

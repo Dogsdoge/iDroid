@@ -1213,8 +1213,8 @@ void swap_end(Swap swap) {
       if (swap.surface) {
         static int shown_at_once = 0;
         if (shown_at_once++ < 8)
-          logf("ikernel: framebuffer: swap %u shown at once, surface %u, no events", swap.id,
-               swap.surface);
+          logf("ikernel: framebuffer: swap %u shown at once, surface %u, no events (pid %d)",
+               swap.id, swap.surface, static_cast<int>(getpid()));
         present(swap.id, swap.surface, true);
       }
       return;

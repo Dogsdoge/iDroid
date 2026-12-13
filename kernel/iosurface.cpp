@@ -478,9 +478,10 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       *reinterpret_cast<uint8_t*>(l.addr + kStDisplayable) = 1;
       word(l, kStSeed)->store(1);
       reply(p, id, l, struct_out);
-      ILOG(kMissing, "IOSurface create id %u %llux%llu fmt %#x planes %u size %#llx at %#llx", id,
-           (unsigned long long)p.width, (unsigned long long)p.height, p.pixel_format, p.plane_count,
-           (unsigned long long)p.alloc_size, (unsigned long long)l.addr);
+      ILOG(kMissing, "IOSurface create id %u %llux%llu fmt %#x planes %u size %#llx at %#llx (pid %d)",
+           id, (unsigned long long)p.width, (unsigned long long)p.height, p.pixel_format,
+           p.plane_count, (unsigned long long)p.alloc_size, (unsigned long long)l.addr,
+           static_cast<int>(getpid()));
       return 0;
     }
     case 4:  // lookup(id) -> lock result
