@@ -224,6 +224,11 @@ bool attach(uint32_t id, uint64_t alloc_size, bool create, Local* out, bool in_r
   }
   g_local.push_back({id, addr, len, 1, in_ram, ram_at});
   *out = g_local.back();
+  // A big surface mapped here: who maps the panel's own says whether the window server ever
+  // takes its picture (it draws into it through this mapping, or presents it from host memory).
+  if (len >= (1u << 20))
+    ILOG(kMissing, "IOSurface %u mapped here (%llu bytes) at %#llx (pid %d)", id,
+         (unsigned long long)len, (unsigned long long)addr, static_cast<int>(getpid()));
   return true;
 }
 
