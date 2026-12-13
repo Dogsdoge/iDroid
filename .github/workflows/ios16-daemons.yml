@@ -70,7 +70,7 @@ jobs:
           set -eux
           OUT=build/guest-daemons
           mkdir -p "$OUT"
-          FLAGS="-target arm64-apple-ios$IOS_MIN -isysroot $SDK -O1 -Wall -fuse-ld=ld64.lld
+          FLAGS="-target arm64-apple-ios$IOS_MIN -isysroot $SDK -O1 -Wall -fuse-ld=lld
                  -Wl,-platform_version,ios,$IOS_MIN,$IOS_MIN"
           clang-20 $FLAGS guest/dns/idroid-dns.c -o "$OUT/idroid-dns"
           clang-20 $FLAGS -fobjc-arc -fblocks -framework Foundation \
