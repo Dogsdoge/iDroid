@@ -363,6 +363,48 @@ void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& ou
   }
 }
 
+// For the framebuffer: the surface the display's picture is drawn into, at the size it asks
+// for: one already made at that size (the window server's own), or a new ARGB one. 0 says
+// none could be made. The DFB the framework fetches is this surface's id.
+uint32_t for_display(uint32_t w, uint32_t h) {
+  {
+    shm::Hold hold(g->lock);
+    for (auto& s : g->s)
+      if (s.used && s.p.width == w && s.p.height == h) return s.id;
+  }
+  Props p{};
+  p.width = w;
+  p.height = h;
+  p.pixel_format = 0x42475241;  // 'ARGB'
+  p.bytes_per_element = 4;
+  p.element_width = 1;
+  p.element_height = 1;
+  if (!layout(p)) return 0;
+  uint32_t id = 0;
+  int ram_fd = -1;
+  uint64_t ram_size = 0, ram_at = 0;
+  const uint64_t ram_len = kStatePage + p.alloc_size;
+  bool in_ram = gpu::surface_ram(&ram_fd, &ram_size);
+  {
+    shm::Hold hold(g->lock);
+    in_ram = in_ram && ram_room(ram_len, ram_size, &ram_at);
+    for (auto& s : g->s)
+      if (!s.used) {
+        id = g->next_id++;
+        s = {true, id, 1, p, in_ram, false, false, ram_at, ram_len};
+        break;
+      }
+  }
+  if (!id) return 0;
+  Local l;
+  if (!attach(id, p.alloc_size, true, &l, in_ram, ram_at)) {
+    drop_global(id);
+    return 0;
+  }
+  ILOG(kMissing, "IOSurface %u made for the display: %ux%u ARGB", id, w, h);
+  return id;
+}
+
 std::atomic<uint32_t>* word(const Local& l, uint64_t off) {
   return reinterpret_cast<std::atomic<uint32_t>*>(l.addr + off);
 }
