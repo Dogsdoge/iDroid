@@ -80,6 +80,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/gpu/host/rgba16unorm-float.py" "$PWD"
           python3 "$GITHUB_WORKSPACE/gpu/host/extended-blend-degrade.py" "$GITHUB_WORKSPACE/work/src/reims-vgpu" "$PWD"
           python3 "$GITHUB_WORKSPACE/gpu/host/display-probe.py" "$GITHUB_WORKSPACE"
+          python3 "$GITHUB_WORKSPACE/gpu/host/surface-probe.py" "$GITHUB_WORKSPACE/work/src/reims-vgpu"
 
       - name: Build (library and host)
         run: |
