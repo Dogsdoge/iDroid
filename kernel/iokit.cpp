@@ -2394,6 +2394,22 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             n += snprintf(line + n, sizeof line - n, " %#llx", (unsigned long long)scalars[k]);
           logf("%s", line);
         }
+        {
+          // What the window server tells the panel it is: its display's configuration, as
+          // bytes (selector 17 takes it in; 27 reads the same sized structure back). Without
+          // it the panel's attributes we answer are zeros, and nothing says what a display
+          // mode's numbers should be.
+          if ((selector == 17 || selector == 27 || selector == 84) && !inband.empty()) {
+            char line[1024];
+            int n = 0;
+            for (size_t o = 0; o + 4 <= inband.size() && n < 980; o += 4) {
+              uint32_t v;
+              memcpy(&v, inband.data() + o, 4);
+              if (v) n += snprintf(line + n, sizeof line - n, "%zx:%x ", o, v);
+            }
+            ILOG(kMissing, "  framebuffer: selector %u (%zu bytes) says: %s", selector, inband.size(), line);
+          }
+        }
         if (selector == 8 && scalar_out >= 2) {  // GetDisplaySize
           oscal[0] = kPanelWidth;
           oscal[1] = kPanelHeight;
