@@ -1332,7 +1332,7 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
                "receive too large: need %u cap %u size %u trailer %u bits %#x ndesc %u body %u from "
                "%d to %d (port %u, msg %u, opts %#llx)",
                need, cap, msg_size(m), trailer_size(options), m->bits, m->ndesc, m->body_len,
-               m->sender_pid, static_cast<int>(getpid()), id, m->id,
+               m->sender_pid, g->tasks[g_task].pid, id, m->id,
                static_cast<unsigned long long>(options));
           if (m->body && m->body_len) {
             char hex[3 * 25] = {};
@@ -1350,7 +1350,7 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
               if (!p.head) p.tail = nullptr;
               --p.count;
               logf("ikernel: dropped a message no receiver fits: %u bytes from pid %d, after %u tries (pid %d)",
-                   msg_size(m), m->sender_pid, m->too_large, static_cast<int>(getpid()));
+                   msg_size(m), m->sender_pid, m->too_large, g->tasks[g_task].pid);
               destroy_msg(m);
               continue;
             }
