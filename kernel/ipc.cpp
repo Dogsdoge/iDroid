@@ -740,8 +740,12 @@ void enqueue(uint32_t id, Msg* m) {
       for (uint32_t i = 0; i < m->ndesc && dn < 160; ++i)
         dn += snprintf(descs + dn, sizeof descs - dn, " %u/%u/%u", m->descs[i].type, m->descs[i].right,
                        m->descs[i].port);
+      char head[3 * 17] = {};
+      uint32_t hn = m->body_len < 16 ? m->body_len : 16;
+      for (uint32_t k = 0; k < hn; ++k) snprintf(head + 3 * k, 4, "%02x ", m->body[k]);
       logf("big msg %#x from pid %d -> port %u (receiver pid %d), %u bytes of body, %u desc(s):%s, queued %u",
            m->id, m->sender_pid, id, rp, m->body_len, m->ndesc, descs, p.count);
+      logf("  its head: %s", head);
     }
   }
   if ((p.count == 64 || p.count == 512) && log_on(Log::kMissing)) {
