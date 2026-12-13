@@ -67,6 +67,7 @@ struct Msg {
   uint32_t body_len;
   int32_t sender_pid;
   uint32_t sender_uid, sender_gid;  // effective, at send time
+  uint16_t too_large;               // receives that found it too large for their buffer
 };
 
 struct NotifyRef {
@@ -1011,6 +1012,7 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
   Msg* m = shm::make<Msg>();
   m->bits = bits & 0x80000000u;
   m->id = id;
+  m->too_large = 0;
   m->sender_pid = g->tasks[g_task].pid;
   m->sender_uid = proc::cred().euid;
   m->sender_gid = proc::cred().egid;
@@ -1333,6 +1335,19 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
                m->sender_pid, static_cast<int>(getpid()), id, m->id,
                static_cast<unsigned long long>(options));
           if (options & 0x4 /*MACH_RCV_LARGE*/) {
+            // A message no receiver fits, tried again and again: one that came to a port
+            // that is not its own (a stale one, a name reused) stands at the head of the
+            // queue for ever, and the process behind it waits on nothing. Dropped after
+            // eight tries, which no receiver of its own message takes.
+            if (++m->too_large >= 8) {
+              p.head = m->next;
+              if (!p.head) p.tail = nullptr;
+              --p.count;
+              logf("ikernel: dropped a message no receiver fits: %u bytes from pid %d, after %u tries (pid %d)",
+                   msg_size(m), m->sender_pid, m->too_large, static_cast<int>(getpid()));
+              destroy_msg(m);
+              continue;
+            }
             // The message stays queued. The header gets the size to come back with
             // (trailer included) and, with MACH_RCV_LARGE_IDENTITY, the name of the
             // port it waits on: a receiver on a port set retries on that port.
