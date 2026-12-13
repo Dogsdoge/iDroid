@@ -1349,6 +1349,14 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
             for (uint32_t k = 0; k < n; ++k) snprintf(hex + 3 * k, 4, "%02x ", m->body[k]);
             logf("  its body: %s", hex);
           }
+          {
+            // Who asks for so little: the guest frames of the receive that could not fit it.
+            static int frames_said = 0;
+            if (frames_said++ < 3) {
+              ThreadHost* th = current_thread();
+              if (th && th->in_call) log_guest_frames(th->in_call->uc_mcontext.regs[29]);
+            }
+          }
           if (options & 0x4 /*MACH_RCV_LARGE*/) {
             // A message no receiver fits, tried again and again: one that came to a port
             // that is not its own (a stale one, a name reused) stands at the head of the
