@@ -1030,6 +1030,25 @@ void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* 
       ILOG(kMissing, "framebuffer: swap %u names surface %u, which does not exist", swap_id, surface_id);
       return;
     }
+    {
+      // Whether anything has been drawn into the surface: a phone's surface holds no pixel
+      // until the compositor draws it, and the display then reads it. A sample of its words
+      // says which of the two a swap names (one line a swap, the first sixteen).
+      static int said = 0;
+      if (said++ < 16 && lay.alloc_size && base) {
+        const uint8_t* px = static_cast<const uint8_t*>(base);
+        const uint64_t step = (lay.alloc_size / 2048) & ~7ull;
+        uint32_t nonzero = 0, sampled = 0;
+        for (uint64_t off = 0; step && off + 4 <= lay.alloc_size; off += step) {
+          uint32_t v;
+          memcpy(&v, px + off, 4);
+          if (v) ++nonzero;
+          ++sampled;
+        }
+        ILOG(kMissing, "framebuffer: swap %u surface %u (pid %d): %u of %u sampled words are not zero",
+             swap_id, surface_id, static_cast<int>(getpid()), nonzero, sampled);
+      }
+    }
     uint32_t w = static_cast<uint32_t>(lay.width), h = static_cast<uint32_t>(lay.height);
     const bool rgba16f = lay.pixel_format == 0x52476841 && lay.bytes_per_element == 8;  // RGhA
     const uint64_t bpp = rgba16f ? 8 : 4;
@@ -2368,9 +2387,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           // (a diagnostic; one line a call).
           char line[420];
           int n = snprintf(line, sizeof line,
-                          "  framebuffer call selector %u, inband %zu, %zu scalars, out %u scalars/%u bytes/%llu ool:",
-                          selector, inband.size(), scalars.size(), scalar_out, inband_out,
-                          (unsigned long long)ool_out);
+                          "  framebuffer call selector %u (pid %d), inband %zu, %zu scalars, out %u scalars/%u bytes/%llu ool:",
+                          selector, static_cast<int>(getpid()), inband.size(), scalars.size(),
+                          scalar_out, inband_out, (unsigned long long)ool_out);
           for (size_t k = 0; k < scalars.size() && k < 10 && n < 380; ++k)
             n += snprintf(line + n, sizeof line - n, " %#llx", (unsigned long long)scalars[k]);
           logf("%s", line);
