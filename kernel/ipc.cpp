@@ -728,6 +728,7 @@ void enqueue(uint32_t id, Msg* m) {
   else p.head = m;
   p.tail = m;
   ++p.count;
+  if (m->id == 0x77303074u) note_handoff_port(id);
   // A message of the window server's own range (0x40xxxxxx: QuartzCore's): who it goes to and
   // who takes it says whether the layer tree ever reaches the render server.
   // A message of the window server's own numbering (0x4000xxxx and above, which XPC's
@@ -1316,6 +1317,23 @@ void finish_copyout_msg(Msg* m, const CopyoutMeta& meta, uint8_t* out, uint64_t 
   free_msg_storage(m);
 }
 
+// Ports that were handed a message of the window server's port-handoff numbering: whether a
+// receive ever asks on one says if that message can ever be taken.
+uint32_t g_handoff_ports[32] = {};
+int g_nhandoff_ports = 0;
+
+void note_handoff_port(uint32_t id) {
+  for (int i = 0; i < g_nhandoff_ports; ++i)
+    if (g_handoff_ports[i] == id) return;
+  if (g_nhandoff_ports < 32) g_handoff_ports[g_nhandoff_ports++] = id;
+}
+
+bool is_handoff_port(uint32_t id) {
+  for (int i = 0; i < g_nhandoff_ports; ++i)
+    if (g_handoff_ports[i] == id) return true;
+  return false;
+}
+
 uint32_t ready_port(uint32_t name, bool* bad) {
   *bad = false;
   Entry* e = entry(name);
@@ -1348,6 +1366,12 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
       IpcHold h;
       bool bad;
       uint32_t id = ready_port(name, &bad);
+      if (id && is_handoff_port(id)) {
+        static int said = 0;
+        if (said++ < 40)
+          logf("handoff port %u: pid %d asks (queued %u, name %#x)", id, g->tasks[g_task].pid,
+               g->ports[id].count, name);
+      }
       if (bad) return MACH_RCV_INVALID_NAME;
       Entry* e = entry(name);
       Port& waitp = g->ports[e->port];
