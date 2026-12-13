@@ -107,6 +107,18 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
   m.id = static_cast<uint32_t>(a[4] >> 32);
   m.rcv_name = static_cast<uint32_t>(a[5] >> 32);
   m.timeout_ms = a[7];
+  {
+    // A receive buffer smaller than any header a message could need: the raw arguments say
+    // whether rcv_size is read where the guest put it.
+    static int said = 0;
+    if (m.rcv_size && m.rcv_size < 64 && said++ < 16)
+      logf("mach_msg2 small rcv: rcv_size %u buf %#llx opts %#llx | a0 %#llx a1 %#llx a2 %#llx "
+           "a3 %#llx a4 %#llx a5 %#llx a6 %#llx a7 %#llx (pid %d)",
+           m.rcv_size, (unsigned long long)m.buf, (unsigned long long)options,
+           (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
+           (unsigned long long)a[3], (unsigned long long)a[4], (unsigned long long)a[5],
+           (unsigned long long)a[6], (unsigned long long)a[7], static_cast<int>(getpid()));
+  }
   if (aux_rcv) memset(reinterpret_cast<void*>(aux_rcv), 0, 8);  // no auxiliary data
   return ipc::mach_msg(c, m);
 }
