@@ -53,6 +53,10 @@ uint64_t trap(uint32_t index, const uint64_t* p);
 bool hold(uint32_t id, Props* layout, void** base);
 void unhold(uint32_t id);
 
+// For the framebuffer: the display's surface at a size (one already made at it, or a new
+// ARGB one). 0 if none could be made. This is the object the DFB fetch names.
+uint32_t for_display(uint32_t w, uint32_t h);
+
 // For the GPU (the bundle's ask for a surface's block in place): where the pixels of surface
 // `id`, which this process maps at `base` and asks `length` bytes of, lie in the surface RAM,
 // as whole pages. False for a surface that lies in none, or is not that. The surface's CPU
